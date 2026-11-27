@@ -82,10 +82,10 @@ typedef uint64_t target_ulong;
 /* use a fully associative victim tlb of 8 entries */
 #define CPU_VTLB_SIZE 8
 
-#ifdef TARGET_CHERI
+#if defined(TARGET_CHERI) && TARGET_LONG_BITS == 64
 /* Tag block pointer makes entry larger than 32 bytes on 64-bit target */
 #define CPU_TLB_ENTRY_BITS 6
-#elif HOST_LONG_BITS == 32 && TARGET_LONG_BITS == 32
+#elif HOST_LONG_BITS == 32 && TARGET_LONG_BITS == 32 && !defined(TARGET_CHERI)
 #define CPU_TLB_ENTRY_BITS 4
 #else
 #define CPU_TLB_ENTRY_BITS 5
