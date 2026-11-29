@@ -105,6 +105,40 @@ cheri_tests = [
    'variants': cheri_smp2_variants},
   {'name': 'morello-ldxp-pair-tearing', 'arch': 'morello',
    'variants': cheri_smp2_variants},
+  {'name': 'rv64y-subpage-pmp-store', 'arch': 'rv64y',
+   'variants': cheri_tcg_variants},
+  {'name': 'rv64y-unaligned-store-fault', 'arch': 'rv64y',
+   'variants': cheri_tcg_variants},
+  {'name': 'morello-casp-stxp-fault', 'arch': 'morello',
+   'variants': cheri_tcg_variants},
+  {'name': 'rv64y-mmio-bql-deadlock', 'arch': 'rv64y',
+   'qemu_args': ['-smp', '2', '-accel', 'tcg,thread=multi',
+                 '-uuid', '11223344-5566-7788-0000-000000000000'],
+   'timeout': 15,
+   'gdb_variants': {
+     '-gdb': {'gdb': 'rv64y-mmio-bql-deadlock.gdb',
+              'args': ['-name', 'mmiobql,debug-threads=on']},
+   }},
+  {'name': 'rv64y-atomic-aqrl-barrier', 'arch': 'rv64y',
+   'qemu_args': ['-smp', '2', '-accel', 'tcg,thread=multi'],
+   'log_kind': 'op',
+   'log': [
+     'mb \\$0x[0-9a-f]+\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'call lr_c_modedep,[^\\n]*\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'mb \\$0x[0-9a-f]+',
+     'mb \\$0x[0-9a-f]+\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'call sc_c_modedep,[^\\n]*\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'mb \\$0x[0-9a-f]+',
+     'mb \\$0x[0-9a-f]+\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'call amoswap_cap,[^\\n]*\\n(?:(?! ----)[^\\n]*\\n){0,8} ' +
+       'mb \\$0x[0-9a-f]+',
+   ]},
+  {'name': 'rv64y-lr-untagged-double-load', 'arch': 'rv64y',
+   'gdb': 'rv64y-lr-untagged-double-load.gdb',
+   'qemu_args': ['-smp', '2', '-accel', 'tcg,thread=multi',
+                 '-name', 'lrdbl,debug-threads=on',
+                 '-object', 'memory-backend-ram,id=shmmem,size=1M',
+                 '-device', 'ivshmem-plain,memdev=shmmem,addr=0x01.0']},
 ]
 
 cheri_common_cflags = ['-O2', '-ffreestanding', '-fno-builtin',
@@ -175,6 +209,7 @@ foreach arch, info : cheri_arches
   endif
 endforeach
 
+cheri_elves = {}
 foreach t : cheri_tests
   arch = t['arch']
   if arch not in cheri_enabled
@@ -188,6 +223,7 @@ foreach t : cheri_tests
               cheri_enabled[arch], '@INPUT@', '-o', '@OUTPUT@'],
     depend_files: cheri_depend_files + files(arch + '.ld'),
     build_by_default: false)
+  cheri_elves += {t['name']: elf}
   emulator = emulators[info['qemu']]
   runner_args = [cheri_runner]
   if 'gdb' in t
@@ -199,6 +235,9 @@ foreach t : cheri_tests
   foreach regex : t.get('log', [])
     runner_args += ['--log', regex]
   endforeach
+  if 'log_kind' in t
+    runner_args += ['--log-kind', t['log_kind']]
+  endif
   if 'log' in t and cheri_log_instr
     runner_args += ['--log-instr']
   endif
@@ -206,15 +245,21 @@ foreach t : cheri_tests
                       ['-m', '128M', '-display', 'none', '-serial', 'stdio',
                        '-monitor', 'none'] + t.get('qemu_args', []))
   test_timeout = t.get('timeout', 60)
+  timeout_args = []
+  if 'timeout' in t
+    timeout_args = ['--timeout', (test_timeout - 2).to_string()]
+  endif
   foreach suffix, variant_args : t.get('variants', {'': []})
     test(t['name'] + suffix, python,
-         args: runner_args + common_qemu_args + variant_args + ['-kernel', elf],
+         args: (runner_args + timeout_args + common_qemu_args + variant_args +
+                ['-kernel', elf]),
          depends: [emulator, elf],
          suite: ['cheri'],
          timeout: test_timeout)
   endforeach
   foreach suffix, gdb_info : t.get('gdb_variants', {})
     gdb_runner_args = [cheri_runner, '--gdb', cheri_src_dir / gdb_info['gdb']]
+    gdb_runner_args += timeout_args
     if cheri_debug_build
       gdb_runner_args += ['--debug-build']
     endif
@@ -226,3 +271,26 @@ foreach t : cheri_tests
          timeout: test_timeout)
   endforeach
 endforeach
+
+if 'CONFIG_PLUGIN' in config_host and 'rv64y' in cheri_enabled
+  info = cheri_arches['rv64y']
+  emulator = emulators[info['qemu']]
+  elf = cheri_elves['rv64y-tag-sanity']
+  plugin_args = ['-plugin', test_plugin_mem.full_path() + ',callback=on']
+  plugin_order_re = (
+    'qemu_st_i64 [^\\n]*\\n(?:(?! ----| call plugin\\()[^\\n]*\\n){0,20} ' +
+    'call cheri_tag_store_end_clear,[^\\n]*\\n(?:(?! ----)[^\\n]*\\n){0,15} ' +
+    'call plugin\\('
+  )
+  foreach suffix, variant_args : cheri_tcg_variants
+    test('rv64y-plugin-st64' + suffix, python,
+         args: ([cheri_runner, '--log-kind', 'op', '--log', plugin_order_re,
+                 emulator.full_path()] + info['qemu_args'] +
+                ['-m', '128M', '-display', 'none', '-serial', 'stdio',
+                 '-monitor', 'none'] + plugin_args + variant_args +
+                ['-kernel', elf]),
+         depends: [emulator, elf, test_plugin_mem],
+         suite: ['cheri'],
+         timeout: 60)
+  endforeach
+endif

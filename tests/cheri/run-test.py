@@ -30,7 +30,9 @@ def main() -> int:
     ap.add_argument("--debug-build", action="store_true",
                     help="QEMU was built with debug info and -O0")
     ap.add_argument("--log", metavar="REGEX", action="append", default=[],
-                    help="require REGEX in the -d instr log (repeatable)")
+                    help="require REGEX in the -d LOG_KIND log (repeatable)")
+    ap.add_argument("--log-kind", default="instr",
+                    help="QEMU -d log category for --log (default: instr)")
     ap.add_argument("--log-instr", action="store_true",
                     help="QEMU was built with --enable-tcg-log-instr")
     ap.add_argument("--timeout", type=float, default=45)
@@ -40,12 +42,12 @@ def main() -> int:
     cmd = args.qemu
     env = None
     if args.log:
-        if not args.log_instr:
-            print("SKIP: --log tests need --enable-tcg-log-instr")
+        if args.log_kind == "instr" and not args.log_instr:
+            print("SKIP: --log instr tests need --enable-tcg-log-instr")
             return SKIP
         logdir = tempfile.TemporaryDirectory()
-        logfile = os.path.join(logdir.name, "instr.log")
-        cmd = cmd + ["-d", "instr", "-D", logfile]
+        logfile = os.path.join(logdir.name, "qemu.log")
+        cmd = cmd + ["-d", args.log_kind, "-D", logfile]
     if args.gdb:
         if not args.debug_build:
             print("SKIP: gdb tests need QEMU configured with --enable-debug")

@@ -79,6 +79,12 @@ test('decodetree', sh,
      workdir: meson.current_source_dir() / 'decode',
      suite: 'decodetree')
 
+if get_option('tcg').allowed()
+  if 'CONFIG_PLUGIN' in config_host
+    subdir('plugin')
+  endif
+endif
+
 if 'CONFIG_TCG' in config_all
   subdir('fp')
   subdir('cheri')
@@ -86,12 +92,6 @@ if 'CONFIG_TCG' in config_all
   # The suite uses custom_target(build_subdir:), which needs Meson 1.10.
   if meson.version().version_compare('>=1.10.0')
     subdir('rvy/src')
-  endif
-endif
-
-if get_option('tcg').allowed()
-  if 'CONFIG_PLUGIN' in config_host
-    subdir('plugin')
   endif
 endif
 
