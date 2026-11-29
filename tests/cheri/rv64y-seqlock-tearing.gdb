@@ -27,13 +27,9 @@ shared_va = syms["test_granules"]
 page_idx = (shared_va - ram_base) // 4096
 
 
-def caller_has(func_name):
-    f = gdb.selected_frame()
-    while f is not None:
-        if f.name() == func_name:
-            return True
-        f = f.older()
-    return False
+def direct_caller_in(*names):
+    f = gdb.selected_frame().older()
+    return f is not None and f.name() in names
 
 
 # Catch the very first CBO.ZERO on Hart 2 so reader harts have not finished.
@@ -61,7 +57,7 @@ if ptr == 0 or (int(blk["seqlock"]) & 1) != 0:
 hart2.switch()
 memset_bp = cheri_gdb.ThreadBreakpoint(
     "memset", thread_name="CPU 2/TCG",
-    cond_fn=lambda: caller_has(cbo_sym),
+    cond_fn=lambda: direct_caller_in("do_cbo_zero", cbo_sym),
 )
 gdb.execute("continue")
 memset_bp.delete()

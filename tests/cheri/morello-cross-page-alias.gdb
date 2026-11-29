@@ -17,7 +17,8 @@ import cheri_gdb
 import gdb
 
 inv_sym = cheri_gdb.require_symbol(
-    "helper_cheri_invalidate_lock_tags_start_or_dummy"
+    "helper_cheri_tag_store_begin",
+    "helper_cheri_invalidate_lock_tags_start_or_dummy",
 )
 syms = cheri_gdb.elf_symbols()
 ram_base = syms["_start"]

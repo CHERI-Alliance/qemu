@@ -3,9 +3,10 @@
 #
 # Deterministically forces the RISC-V hardware PTW A/D update race against a
 # concurrent capability store (target/riscv/cpu_helper.c):
-# - Stops CPU 0/TCG at qemu_map_ram_ptr() inside get_physical_address() for
-#   VA_DATA (0x40000000), after Hart 0 has read the PTE (PTE.A == 0) and before
-#   it acquires any tag lock or runs qatomic_cmpxchg().
+# - Stops CPU 0/TCG at the PTW A/D tag-resolve helper inside
+#   get_physical_address() for VA_DATA (0x40000000), after Hart 0 has read the
+#   PTE (PTE.A == 0) and before it acquires any tag lock or runs
+#   qatomic_cmpxchg().
 # - With scheduler-locking on, lets CPU 1/TCG run until round_done is updated
 #   (confirming Hart 1's SY of CAP_MARKER to l0_pt[0] has completed and
 #   released its tag lock).
@@ -23,7 +24,8 @@ VA_DATA = 0x40000000
 CAP_MARKER = 0xdeadbeef00000000
 
 cheri_gdb.require_symbol("get_physical_address")
-map_sym = cheri_gdb.require_symbol("qemu_map_ram_ptr")
+ptw_sym = cheri_gdb.require_symbol("cheri_tag_txn_resolve_phys",
+                                   "cheri_tag_phys_invalidate_begin")
 
 syms = cheri_gdb.elf_symbols()
 if "l0_pt" not in syms or "round_done" not in syms:
@@ -38,7 +40,7 @@ def in_ptw_ad_update():
     except gdb.error:
         return False
 
-ptw_bp = cheri_gdb.ThreadBreakpoint(map_sym, thread_name="CPU 0/TCG",
+ptw_bp = cheri_gdb.ThreadBreakpoint(ptw_sym, thread_name="CPU 0/TCG",
                                     cond_fn=in_ptw_ad_update)
 end
 
@@ -69,6 +71,7 @@ if cheri_gdb.read_u64(l0_pt_host) != CAP_MARKER:
     )
 
 hart0.switch()
+print("ptw-cmpxchg-tag-loss: forced failed PTW cmpxchg after Hart 1 SY")
 gdb.execute("set scheduler-locking off")
 end
 
