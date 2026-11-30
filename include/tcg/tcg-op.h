@@ -947,11 +947,20 @@ static inline void tcg_gen_qemu_st64(TCGv_i64 ret, TCGv addr, int mem_index)
     tcg_gen_qemu_st_i64(ret, addr, mem_index, MO_TEUQ);
 }
 #endif
-// The same as tcg_gen_qemu_st_i64_with_checked_addr but takes a boolean option
-// as to whether a tag clear should take place.
+/*
+ * This is tcg_gen_qemu_st_i64_with_checked_addr but with the tag transaction
+ * split into two flags. open_txn opens the store transaction before the store
+ * (cheri_tag_store_begin). invalidate clears the overwritten tags and closes
+ * it (cheri_tag_store_end_clear) after the store.
+ * open_txn without invalidate is not allowed because it would leave the tag
+ * block locked. invalidate without open_txn requires the caller to have called
+ * cheri_tag_store_begin for the same address before this store. With neither,
+ * the caller must handle tags itself using
+ * handle_conditional_invalidate_start/end below.
+ */
 void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
     TCGv_i64 val, TCGv_cap_checked_ptr addr, TCGArg idx, MemOp memop,
-    bool invalidate, bool take_lock);
+    bool invalidate, bool open_txn);
 
 /*
  * To be used in conjunction with

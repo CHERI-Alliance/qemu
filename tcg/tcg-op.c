@@ -3020,10 +3020,12 @@ void handle_conditional_invalidate_end(TCGv_cap_checked_ptr checked_addr,
 
 static void tcg_gen_qemu_st_i32_with_checked_addr_cond_invalidate(
     TCGv_i32 val, TCGv_cap_checked_ptr addr, TCGArg idx, MemOp memop,
-    bool invalidate, bool take_lock)
+    bool invalidate, bool open_txn)
 {
     TCGv_i32 swap = NULL;
     MemOpIdx oi;
+
+    tcg_debug_assert(!open_txn || invalidate);
 
     tcg_gen_req_mo(TCG_MO_LD_ST | TCG_MO_ST_ST);
     memop = tcg_canonicalize_memop(memop, 0, 1);
@@ -3053,7 +3055,7 @@ static void tcg_gen_qemu_st_i32_with_checked_addr_cond_invalidate(
 #endif
 
 #ifdef TARGET_CHERI
-    if (take_lock) {
+    if (open_txn) {
         gen_helper_cheri_tag_store_begin(cpu_env, addr, tcoi);
     }
 #endif
@@ -3172,14 +3174,16 @@ void tcg_gen_qemu_ld_i64_with_checked_addr(TCGv_i64 val, TCGv_cap_checked_ptr ad
 
 void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
     TCGv_i64 val, TCGv_cap_checked_ptr addr, TCGArg idx, MemOp memop,
-    bool invalidate, bool take_lock)
+    bool invalidate, bool open_txn)
 {
     TCGv_i64 swap = NULL;
     MemOpIdx oi;
 
+    tcg_debug_assert(!open_txn || invalidate);
+
     if (TCG_TARGET_REG_BITS == 32 && (memop & MO_SIZE) < MO_64) {
         tcg_gen_qemu_st_i32_with_checked_addr_cond_invalidate(
-            TCGV_LOW(val), addr, idx, memop, invalidate, take_lock);
+            TCGV_LOW(val), addr, idx, memop, invalidate, open_txn);
         return;
     }
 
@@ -3212,7 +3216,7 @@ void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
 
     TCGv_i32 tcoi = tcg_const_i32(make_memop_idx(memop, idx));
 #ifdef TARGET_CHERI
-    if (take_lock) {
+    if (open_txn) {
         gen_helper_cheri_tag_store_begin(cpu_env, addr, tcoi);
     }
 #endif
