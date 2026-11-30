@@ -568,6 +568,7 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
     int access_flags[2];
     int tries = 1;
     int caps = 1;
+    int first_size;
     uintptr_t tagmem_flags;
     CheriTagBlock *block;
 
@@ -614,32 +615,34 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
         }
 #endif
 #endif
-        access_flags[0] = probe_access_flags_fast(
-            env, offset[0], CHERI_CAP_SIZE, MMU_DATA_STORE, mmu_idx, non_fault,
-            &host[0], &blocks[0], pc);
-    } else {
-        access_flags[0] =
-            probe_access_flags_fast(env, vaddr, size, MMU_DATA_STORE, mmu_idx,
-                                    non_fault, &host[0], &blocks[0], pc);
     }
+    /*
+     * Compute size of the first probe. If it is on one page then it is the full
+     * size, otherwise it is the bytes from vaddr to the end of its page.
+     */
+    first_size = page_first == page_last ? size : page_last - vaddr;
+    access_flags[0] =
+        probe_access_flags_fast(env, vaddr, first_size, MMU_DATA_STORE, mmu_idx,
+                                non_fault, &host[0], &blocks[0], pc);
 
     if (access_flags[0] & TLB_INVALID_MASK) {
         txn->flags |= CHERI_TAG_TXN_FAILED;
         txn->host = NULL;
         return false;
     }
-
-    if (caps == 2) {
-        if (page_first != page_last) {
-            tries = 2;
-            /*
-             * If we span multiple pages then we may need to cope with
-             * tlb evictions. Limit these to 3 attempts total
-             */
-        }
+    if (page_first == page_last) {
+        host[1] = host[0];
+        blocks[1] = blocks[0];
+        access_flags[1] = access_flags[0];
+    } else {
+        tries = 2;
+        /*
+         * If we span multiple pages then we may need to cope with
+         * tlb evictions. Limit these to 3 attempts total
+         */
         while (tries) {
             access_flags[1] = probe_access_flags_fast(
-                env, offset[1], CHERI_CAP_SIZE, MMU_DATA_STORE, mmu_idx,
+                env, page_last, size - first_size, MMU_DATA_STORE, mmu_idx,
                 non_fault, &host[1], &blocks[1], pc);
             if (access_flags[1] & TLB_INVALID_MASK) {
                 txn->flags |= CHERI_TAG_TXN_FAILED;
@@ -647,14 +650,15 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                 return false;
             }
             /* Check if the probe evicted the first entry */
-            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, offset[0])),
-                        offset[0])) {
+            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, vaddr)) &
+                            ~TLB_INVALID_MASK,
+                        vaddr)) {
                 break;
             }
 
             access_flags[0] = probe_access_flags_fast(
-                env, offset[0], CHERI_CAP_SIZE, MMU_DATA_STORE, mmu_idx,
-                non_fault, &host[0], &blocks[0], pc);
+                env, vaddr, first_size, MMU_DATA_STORE, mmu_idx, non_fault,
+                &host[0], &blocks[0], pc);
             if (access_flags[0] & TLB_INVALID_MASK) {
                 txn->flags |= CHERI_TAG_TXN_FAILED;
                 txn->host = NULL;
@@ -662,14 +666,12 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
             }
 
             /* And then check that didn't evict the second */
-            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, offset[1])),
-                        offset[1])) {
+            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, page_last)) &
+                            ~TLB_INVALID_MASK,
+                        page_last)) {
                 break;
             }
             tries--;
-        }
-        if (host[0]) {
-            host[0] += (vaddr - offset[0]);
         }
     }
     for (int i = 0; i < caps; i++) {
