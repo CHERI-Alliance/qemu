@@ -1353,6 +1353,24 @@ void tlb_set_page(CPUState *cpu, target_ulong vaddr,
 }
 
 /*
+ * Check if the vCPU holds tag-block locks and the tlb address matches the addr
+ * page once the TLB_INVALID_MASK is ignored.
+ * This entry was filled with a full tlb_fill for this access within the
+ * current instruction, so the entry's permissions are valid for this address.
+ * A sub-page entry is valid for the access that filled it.
+ */
+static inline bool cheri_txn_tlb_hit(CPUArchState *env, target_ulong tlb_addr,
+                                     target_ulong addr)
+{
+#if defined(TARGET_CHERI)
+    return (env_cpu(env)->cheri_txn.nheld != 0 &&
+            tlb_hit(tlb_addr & ~TLB_INVALID_MASK, addr));
+#else
+    return false;
+#endif
+}
+
+/*
  * Note: tlb_fill() can trigger a resize of the TLB. This means that all of the
  * caller's prior references to the TLB table (e.g. CPUTLBEntry pointers) must
  * be discarded and looked up again (e.g. via tlb_entry()).
@@ -1598,6 +1616,7 @@ probe_access_internal(CPUArchState *env, target_ulong addr, int fault_size,
     target_ulong tlb_addr, page_addr;
     size_t elt_ofs;
     int flags;
+    bool hit_page;
 
     switch (access_type) {
     case MMU_DATA_LOAD:
@@ -1633,8 +1652,12 @@ probe_access_internal(CPUArchState *env, target_ulong addr, int fault_size,
           TLBENTRYCAP_INVALID_WRITE_MASK) == TLBENTRYCAP_INVALID_WRITE_VALUE))
         tag_write_invalid = true;
 #endif
+    hit_page = tlb_hit_page(tlb_addr, page_addr);
 
-    if (!tlb_hit_page(tlb_addr, page_addr) || tag_write_invalid) {
+    if (!tag_write_invalid && !hit_page &&
+        cheri_txn_tlb_hit(env, tlb_addr, addr)) {
+        flags &= ~TLB_INVALID_MASK;
+    } else if (!hit_page || tag_write_invalid) {
         if (!victim_tlb_hit(env, mmu_idx, index, elt_ofs, page_addr,
                             access_type == MMU_DATA_CAP_STORE)) {
             CPUState *cs = env_cpu(env);
@@ -2072,10 +2095,10 @@ load_helper(CPUArchState *env, target_ulong addr, MemOpIdx oi,
 
     /* If the TLB entry is for a different page, reload and try again.  */
     if (!tlb_hit(tlb_addr, addr)) {
-        if (!victim_tlb_hit(env, mmu_idx, index, tlb_off,
+        if ((code_read || !cheri_txn_tlb_hit(env, tlb_addr, addr)) &&
+            !victim_tlb_hit(env, mmu_idx, index, tlb_off,
                             addr & TARGET_PAGE_MASK, false)) {
-            tlb_fill(env_cpu(env), addr, size,
-                     access_type, mmu_idx, retaddr);
+            tlb_fill(env_cpu(env), addr, size, access_type, mmu_idx, retaddr);
             index = tlb_index(env, mmu_idx, addr);
             entry = tlb_entry(env, mmu_idx, addr);
         }
@@ -2470,7 +2493,8 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
 
     tlb_addr2 = tlb_addr_write(entry2);
     if (page1 != page2 && !tlb_hit_page(tlb_addr2, page2)) {
-        if (!victim_tlb_hit(env, mmu_idx, index2, tlb_off, page2, false)) {
+        if (!cheri_txn_tlb_hit(env, tlb_addr2, page2) &&
+            !victim_tlb_hit(env, mmu_idx, index2, tlb_off, page2, false)) {
             tlb_fill(env_cpu(env), page2, size2, MMU_DATA_STORE,
                      mmu_idx, retaddr);
             index2 = tlb_index(env, mmu_idx, page2);
@@ -2549,10 +2573,12 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
 
     /* If the TLB entry is for a different page, reload and try again.  */
     if (!tlb_hit(tlb_addr, addr)) {
-        if (!victim_tlb_hit(env, mmu_idx, index, tlb_off,
+        /* Possible that this is a sub-page hit */
+        if (!cheri_txn_tlb_hit(env, tlb_addr, addr) &&
+            !victim_tlb_hit(env, mmu_idx, index, tlb_off,
                             addr & TARGET_PAGE_MASK, false)) {
-            tlb_fill(env_cpu(env), addr, size, MMU_DATA_STORE,
-                     mmu_idx, retaddr);
+            tlb_fill(env_cpu(env), addr, size, MMU_DATA_STORE, mmu_idx,
+                     retaddr);
             index = tlb_index(env, mmu_idx, addr);
             entry = tlb_entry(env, mmu_idx, addr);
         }
