@@ -288,11 +288,11 @@ static void swap_cap_via_cap_impl(CPUArchState *env, uint32_t cd, uint32_t cs,
 
     if (cd_tagged) {
         cheri_tag_txn_resolve_cap(&txn, env, addr, cb, mmu_index,
-                                  _host_return_address);
+                                  _host_return_address, true);
     } else {
         /* Resolve the block using a normal data write as it is untagged */
         cheri_tag_txn_resolve(&txn, env, addr, CHERI_CAP_SIZE, mmu_index, false,
-                              _host_return_address);
+                              _host_return_address, true);
     }
     cheri_tag_txn_lock(&txn);
 

@@ -339,12 +339,12 @@ void HELPER(amoswap_cap)(CPUArchState *env, uint32_t dest_reg,
     if (store_tag) {
         cheri_tag_txn_resolve_cap(&txn, env, addr, addr_reg,
                                   cpu_mmu_index(env, false),
-                                  _host_return_address);
+                                  _host_return_address, true);
     } else {
         /* Not storing a tag is just a data write */
         cheri_tag_txn_resolve(&txn, env, addr, CHERI_CAP_SIZE,
                               cpu_mmu_index(env, false), false,
-                              _host_return_address);
+                              _host_return_address, true);
     }
     // Load the value to store from the register file now in case the
     // load_cap_from_memory call overwrites that register
