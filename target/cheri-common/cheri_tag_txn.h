@@ -368,6 +368,14 @@ static inline QEMU_ALWAYS_INLINE void cheri_tag_txn_clear_tags(CheriTagTxn *txn)
     }
 }
 
+/* End a locked store transaction early */
+static inline QEMU_ALWAYS_INLINE void cheri_tag_txn_finish(CheriTagTxn *txn)
+{
+    cheri_tag_txn_clear_tags(txn);
+    cheri_tag_txn_commit(txn);
+    txn->nspans = 0; /* So owner's cheri_tag_txn_clear_tags() does nothing */
+}
+
 /* Cheri transaction API mutate functions */
 
 /* Do a single tag clear transaction */
