@@ -2466,6 +2466,32 @@ store_memop(void *haddr, uint64_t val, MemOp op)
 static void full_stb_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                          MemOpIdx oi, uintptr_t retaddr);
 
+static inline void store_bytes_range(CPUArchState *env, target_ulong addr,
+                                     uint64_t val, bool big_endian, int start,
+                                     int end, int size, MemOpIdx oi,
+                                     uintptr_t retaddr)
+{
+    int i;
+    /*
+     * Not very efficient, but small.
+     * The loop has to go forwards to avoid self modifying code warnings on
+     * Windows.
+     */
+    if (big_endian) {
+        for (i = start; i < end; ++i) {
+            /* Big-endian extract.  */
+            uint8_t val8 = val >> (((size - 1) * 8) - (i * 8));
+            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+        }
+    } else {
+        for (i = start; i < end; ++i) {
+            /* Little-endian extract.  */
+            uint8_t val8 = val >> (i * 8);
+            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+        }
+    }
+}
+
 static void __attribute__((noinline))
 store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
                        uintptr_t retaddr, size_t size, uintptr_t mmu_idx,
@@ -2477,7 +2503,6 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
     target_ulong page1, page2, tlb_addr, tlb_addr2;
     MemOpIdx oi;
     size_t size2;
-    int i;
 
     /*
      * Ensure the second page is in the TLB.  Note that the first page
@@ -2524,26 +2549,40 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
                              env_tlb(env)->d[mmu_idx].fulltlb[index2].attrs,
                              BP_MEM_WRITE, retaddr);
     }
-
-    /*
-     * XXX: not efficient, but simple.
-     * This loop must go in the forward direction to avoid issues
-     * with self-modifying code in Windows 64-bit.
-     */
     oi = make_memop_idx(MO_UB, mmu_idx);
-    if (big_endian) {
-        for (i = 0; i < size; ++i) {
-            /* Big-endian extract.  */
-            uint8_t val8 = val >> (((size - 1) * 8) - (i * 8));
-            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+    /*
+     * We need to check for a transaction which spans a TLB_MMIO and a non-MMIO
+     * page, so check for spanning 2 pages where exactly 1 of them is TLB_MMIO.
+     * Also check there is an active lock for THIS transaction (not an outer
+     * one).
+     */
+#if defined(TARGET_CHERI)
+    if (page1 != page2 && ((tlb_addr ^ tlb_addr2) & TLB_MMIO) &&
+        (env_cpu(env)->cheri_txn.active != NULL) &&
+        (env_cpu(env)->cheri_txn.active->addr == addr)) {
+        /*
+         * We need to write the non MMIO bytes first, as writes to MMIO
+         * need to be done without a tag lock. So we do the lock, modify,
+         * commit on the non-MMIO bytes first, then the MMIO bytes will be
+         * written through the MMIO path taking the BQL.
+         */
+        if (tlb_addr & TLB_MMIO) {
+            store_bytes_range(env, addr, val, big_endian, size - size2, size,
+                              size, oi, retaddr);
+            cheri_tag_txn_finish(env_cpu(env)->cheri_txn.active);
+            store_bytes_range(env, addr, val, big_endian, 0, size - size2, size,
+                              oi, retaddr);
+        } else {
+            store_bytes_range(env, addr, val, big_endian, 0, size - size2, size,
+                              oi, retaddr);
+            cheri_tag_txn_finish(env_cpu(env)->cheri_txn.active);
+            store_bytes_range(env, addr, val, big_endian, size - size2, size,
+                              size, oi, retaddr);
         }
-    } else {
-        for (i = 0; i < size; ++i) {
-            /* Little-endian extract.  */
-            uint8_t val8 = val >> (i * 8);
-            full_stb_mmu(env, addr + i, val8, oi, retaddr);
-        }
+        return;
     }
+#endif
+    store_bytes_range(env, addr, val, big_endian, 0, size, size, oi, retaddr);
 }
 
 static inline void QEMU_ALWAYS_INLINE
