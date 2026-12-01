@@ -554,12 +554,29 @@ cheri_tag_block_for_probed(CPUArchState *env, target_ulong vaddr, int mmu_idx,
 }
 
 /*
+ * A vCPU never holds a tag lock when it takes the BQL, so memory that isn't RAM
+ * takes no tag lock, and an atomic that runs on it runs in an exclusive
+ * section.
+ */
+static void cheri_tag_atomic_resolve(CPUArchState *env, uintptr_t pc,
+                                     bool atomic)
+{
+    CPUState *cpu = env_cpu(env);
+
+    if (atomic && (cpu->tcg_cflags & CF_PARALLEL) &&
+        !cpu_in_exclusive_context(cpu)) {
+        cpu_loop_exit_atomic(cpu, pc);
+        g_assert_not_reached();
+    }
+}
+
+/*
  * Resolve the tagblocks required for a data store transaction.
  * This touches at most two capabilities
  */
 bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                            target_ulong vaddr, int size, int mmu_idx,
-                           bool non_fault, uintptr_t pc)
+                           bool non_fault, uintptr_t pc, bool atomic)
 {
     target_ulong page_first, page_last;
     void *blocks[2];
@@ -675,6 +692,10 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
         }
     }
     for (int i = 0; i < caps; i++) {
+        if (access_flags[i] & TLB_MMIO) {
+            cheri_tag_atomic_resolve(env, pc, atomic);
+            continue;
+        }
         block = cheri_tag_block_for_probed(env, offset[i], mmu_idx, true,
                                            blocks[i], &tagmem_flags);
         if (likely(block)) {
@@ -691,7 +712,7 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
 
 void cheri_tag_txn_resolve_cap(CheriTagTxn *txn, CPUArchState *env,
                                target_ulong vaddr, int reg, int mmu_idx,
-                               uintptr_t pc)
+                               uintptr_t pc, bool atomic)
 {
     void *tagmem;
     uintptr_t tagmem_flags;
@@ -706,6 +727,11 @@ void cheri_tag_txn_resolve_cap(CheriTagTxn *txn, CPUArchState *env,
     void *host_addr =
         probe_cap_write_fast(env, vaddr, CHERI_CAP_SIZE, mmu_idx, pc, &tagmem);
     clear_capcause_reg(env);
+    if (host_addr == NULL) {
+        txn->host = host_addr;
+        cheri_tag_atomic_resolve(env, pc, atomic);
+        return;
+    }
     tagmem = cheri_tag_block_for_probed(env, vaddr, mmu_idx, true, tagmem,
                                         &tagmem_flags);
     if (likely(tagmem)) {
@@ -852,7 +878,7 @@ cheri_tag_txn_resolve_fastcap(CPUArchState *env, CheriTagTxnCpu *txn_cpu,
 }
 
 void cheri_tag_store_begin(CPUArchState *env, target_ulong vaddr, MemOpIdx oi,
-                           uintptr_t pc)
+                           uintptr_t pc, bool atomic)
 {
     CheriTagTxnCpu *txn_cpu = &env_cpu(env)->cheri_txn;
     MemOp memop = get_memop(oi);
@@ -864,7 +890,7 @@ void cheri_tag_store_begin(CPUArchState *env, target_ulong vaddr, MemOpIdx oi,
     if (!cheri_tag_txn_resolve_fastcap(env, txn_cpu, vaddr, size, mmu_idx,
                                        pc)) {
         if (!cheri_tag_txn_resolve(&txn_cpu->store, env, vaddr, size, mmu_idx,
-                                   true, pc)) {
+                                   true, pc, atomic)) {
             /* A failed resolve means we expect the store to fault */
             if (vaddr & ((1 << get_alignment_bits(memop)) - 1)) {
                 /*
@@ -880,7 +906,7 @@ void cheri_tag_store_begin(CPUArchState *env, target_ulong vaddr, MemOpIdx oi,
              * probe and now we will succeed and get the tag block.
              */
             cheri_tag_txn_resolve(&txn_cpu->store, env, vaddr, size, mmu_idx,
-                                  false, pc);
+                                  false, pc, atomic);
         }
     }
     cheri_tag_txn_lock(&txn_cpu->store);
@@ -914,8 +940,11 @@ bool cheri_tag_sc_begin(CheriTagTxn *txn, CPUArchState *env, target_ulong vaddr,
     cheri_debug_assert(ncaps == 1 ||
                        QEMU_IS_ALIGNED(vaddr, 2 * CHERI_CAP_SIZE));
     if (tag) {
-        cheri_tag_txn_resolve_cap(txn, env, vaddr, reg, mmu_idx, pc);
+        cheri_tag_txn_resolve_cap(txn, env, vaddr, reg, mmu_idx, pc, true);
         if (ncaps == 2) {
+            if (txn->nlocks == 0) {
+                return cheri_tag_txn_lock_reserved(txn, res_tagmem, res_seq);
+            }
             if (txn->nspans == 1) {
                 /*
                  * Resolve recorded a real block.
@@ -932,7 +961,7 @@ bool cheri_tag_sc_begin(CheriTagTxn *txn, CPUArchState *env, target_ulong vaddr,
     } else {
         /* Store without a tag is just a plain data store */
         cheri_tag_txn_resolve(txn, env, vaddr, ncaps * CHERI_CAP_SIZE, mmu_idx,
-                              false, pc);
+                              false, pc, true);
     }
     return cheri_tag_txn_lock_reserved(txn, res_tagmem, res_seq);
 }

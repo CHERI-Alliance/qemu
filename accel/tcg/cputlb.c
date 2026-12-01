@@ -2768,7 +2768,8 @@ static inline void cpu_store_helper(CPUArchState *env, target_ulong addr,
     int size = memop_size(memop);
     int mmu_idx = get_mmuidx(oi);
 
-    if (cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, true, ra)) {
+    if (cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, true, ra,
+                              false)) {
         cheri_tag_txn_lock(&txn);
         cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
         cheri_tag_txn_clear_tags(&txn);
@@ -2786,7 +2787,8 @@ static inline void cpu_store_helper(CPUArchState *env, target_ulong addr,
             cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
             g_assert_not_reached();
         } else {
-            cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, false, ra);
+            cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, false, ra,
+                                  false);
             cheri_tag_txn_lock(&txn);
             cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
             cheri_tag_txn_clear_tags(&txn);

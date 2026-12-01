@@ -310,13 +310,19 @@ cheri_tag_txn_init_cap(CheriTagTxn *txn, CPUState *cpu, CheriTagBlock *block,
 
 /* Cheri transaction API resolve functions */
 
+/*
+ * Atomic is true when the resolve protects an atomic RMW. Under MTTCG, on
+ * memory that is not RAM that involves restarting in an exclusive section.
+ * Atomic = false indicates it is a plain store.
+ * This affects the resolve, resolve_cap and cheri_tag_store_begin functions.
+ */
 bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                            target_ulong vaddr, int size, int mmu_idx,
-                           bool non_fault, uintptr_t pc);
+                           bool non_fault, uintptr_t pc, bool atomic);
 
 void cheri_tag_txn_resolve_cap(CheriTagTxn *txn, CPUArchState *env,
                                target_ulong vaddr, int reg, int mmu_idx,
-                               uintptr_t pc);
+                               uintptr_t pc, bool atomic);
 void cheri_tag_txn_resolve_phys(CheriTagTxn *txn, CPUArchState *env,
                                 RAMBlock *ram, ram_addr_t offset, size_t *len);
 
@@ -325,7 +331,7 @@ void cheri_tag_txn_resolve_phys_store(CheriTagTxn *txn, CPUArchState *env,
                                       size_t size);
 
 void cheri_tag_store_begin(CPUArchState *env, target_ulong vaddr, MemOpIdx oi,
-                           uintptr_t pc);
+                           uintptr_t pc, bool atomic);
 
 void cheri_tag_store_end_clear(CPUArchState *env, target_ulong vaddr, int size,
                                int mmu_idx, uintptr_t pc);

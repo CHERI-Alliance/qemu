@@ -215,16 +215,22 @@ void CHERI_HELPER_IMPL(cgetpccsetaddr(CPUArchState *env, uint32_t cd,
  * On an exception
  */
 
-/*
- * If using the lock to protect a standard atomic, then we always need a lock
- * if we are accessing mmio we need a dummy lock
- */
+/* Memory that isn't RAM takes no lock */
 void CHERI_HELPER_IMPL(cheri_tag_store_begin(CPUArchState *env,
                                              target_ulong vaddr, MemOpIdx oi))
 {
     uintptr_t pc = GETPC();
 
-    cheri_tag_store_begin(env, vaddr, oi, pc);
+    cheri_tag_store_begin(env, vaddr, oi, pc, false);
+}
+
+/* Atomics on memory that isn't RAM restart in an exclusive section. */
+void CHERI_HELPER_IMPL(cheri_tag_atomic_begin(CPUArchState *env,
+                                              target_ulong vaddr, MemOpIdx oi))
+{
+    uintptr_t pc = GETPC();
+
+    cheri_tag_store_begin(env, vaddr, oi, pc, true);
 }
 
 void CHERI_HELPER_IMPL(cheri_tag_store_end_clear(CPUArchState *env,
@@ -1884,10 +1890,10 @@ void store_cap_to_memory_mmu_index(CPUArchState *env, uint32_t cs,
     env->statcounters_cap_write++;
     if (tag) {
         env->statcounters_cap_write_tagged++;
-        cheri_tag_txn_resolve_cap(&txn, env, vaddr, cs, mmu_idx, retpc);
+        cheri_tag_txn_resolve_cap(&txn, env, vaddr, cs, mmu_idx, retpc, false);
     } else {
         cheri_tag_txn_resolve(&txn, env, vaddr, CHERI_CAP_SIZE, mmu_idx, false,
-                              retpc);
+                              retpc, false);
     }
     cheri_tag_txn_lock(&txn);
 
