@@ -2999,7 +2999,7 @@ TCGv_i32 handle_conditional_invalidate_start(TCGv_cap_checked_ptr checked_addr,
 #if defined(TARGET_CHERI)
     tcoi = tcg_const_i32(make_memop_idx(memop, mmu_idx));
 
-    gen_helper_cheri_tag_store_begin(cpu_env, checked_addr, tcoi);
+    gen_helper_cheri_tag_atomic_begin(cpu_env, checked_addr, tcoi);
 #endif
     return tcoi;
 }
@@ -3494,7 +3494,7 @@ static void do_nonatomic_op_i32(TCGv_i32 ret, TCGv_cap_checked_ptr checked_addr,
 
 #ifdef TARGET_CHERI
     TCGv_i32 tcoi = tcg_const_i32(make_memop_idx(memop, idx));
-    gen_helper_cheri_tag_store_begin(cpu_env, checked_addr, tcoi);
+    gen_helper_cheri_tag_atomic_begin(cpu_env, checked_addr, tcoi);
     tcg_temp_free_i32(tcoi);
 #endif
 
@@ -3554,7 +3554,7 @@ static void do_nonatomic_op_i64(TCGv_i64 ret, TCGv_cap_checked_ptr checked_addr,
 
 #ifdef TARGET_CHERI
     TCGv_i32 tcop = tcg_const_i32(make_memop_idx(memop, idx));
-    gen_helper_cheri_tag_store_begin(cpu_env, checked_addr, tcop);
+    gen_helper_cheri_tag_atomic_begin(cpu_env, checked_addr, tcop);
     tcg_temp_free_i32(tcop);
 #endif
 

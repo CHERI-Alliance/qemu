@@ -527,7 +527,7 @@ uint64_t HELPER(paired_cmpxchg64_le)(CPUARMState *env, uint64_t addr,
 
 #if defined(TARGET_CHERI)
     CheriTagTxn txn;
-    cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra);
+    cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra, true);
     cheri_tag_txn_lock(&txn);
 #endif /* TARGET_CHERI */
 
@@ -592,7 +592,7 @@ uint64_t HELPER(paired_cmpxchg64_be)(CPUARMState *env, uint64_t addr,
 
 #if defined(TARGET_CHERI)
     CheriTagTxn txn;
-    cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra);
+    cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra, true);
     cheri_tag_txn_lock(&txn);
 #endif /* TARGET_CHERI */
 
