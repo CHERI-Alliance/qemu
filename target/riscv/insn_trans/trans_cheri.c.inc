@@ -474,7 +474,13 @@ static inline bool lr_y_impl(DisasContext *ctx, arg_atomic *a,
     REQUIRE_CAPMODE_RS1_NOT_ZERO(ctx, a->rs1);
     tcg_debug_assert(a->rs2 == 0);
     arg_cc cc = { .cd = a->rd, .cs1 = a->rs1 };
+    if (a->rl) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_STRL);
+    }
     gen_cheri_cap_cap(ctx, &cc, helper);
+    if (a->aq) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_LDAQ);
+    }
     return true;
 }
 
@@ -502,8 +508,16 @@ static inline bool sc_y_impl(DisasContext *ctx, arg_atomic *a,
 {
     REQUIRE_EXT(ctx, RVA);
     REQUIRE_CAPMODE_RS1_NOT_ZERO(ctx, a->rs1);
-    arg_rcc rcc = { .rd = a->rd, .cs1 = a->rs1, .cs2 = a->rs2 };
-    gen_cheri_int_cap_cap(ctx, &rcc, helper);
+    TCGv result = tcg_temp_new();
+    if (a->rl) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_STRL);
+    }
+    helper(result, cpu_env, tcg_constant_i32(a->rs1), tcg_constant_i32(a->rs2));
+    if (a->aq) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_LDAQ);
+    }
+    gen_set_gpr(ctx, a->rd, result);
+    tcg_temp_free(result);
     return true;
 }
 
@@ -533,7 +547,13 @@ static inline bool trans_amoswap_y(DisasContext *ctx, arg_atomic *a)
     REQUIRE_EXT(ctx, RVA);
     REQUIRE_CAPMODE_RS1_NOT_ZERO(ctx, a->rs1);
     arg_ccc ccc = { .cd = a->rd, .cs1 = a->rs1, .cs2 = a->rs2 };
+    if (a->rl) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_STRL);
+    }
     gen_cheri_cap_cap_cap(ctx, &ccc, &gen_helper_amoswap_cap);
+    if (a->aq) {
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_LDAQ);
+    }
     return true;
 }
 
