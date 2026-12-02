@@ -274,6 +274,9 @@ void glue(address_space_stl_notdirty, SUFFIX)(ARG1_DECL,
     MemTxResult r;
     uint8_t dirty_log_mask;
     bool release_lock = false;
+#if defined(TARGET_CHERI)
+    CheriTagTxn txn;
+#endif
 
     RCU_READ_LOCK();
     mr = TRANSLATE(addr, &addr1, &l, true, attrs);
@@ -283,7 +286,15 @@ void glue(address_space_stl_notdirty, SUFFIX)(ARG1_DECL,
         r = memory_region_dispatch_write(mr, addr1, val, MO_32, attrs);
     } else {
         ptr = qemu_map_ram_ptr(mr->ram_block, addr1);
+#if defined(TARGET_CHERI)
+        cheri_tag_txn_resolve_phys_store(&txn, NULL, mr->ram_block, addr1, l);
+        cheri_tag_txn_lock(&txn);
+        cheri_tag_txn_clear_tags(&txn);
+#endif
         stl_p(ptr, val);
+#if defined(TARGET_CHERI)
+        cheri_tag_txn_commit(&txn);
+#endif
 
         dirty_log_mask = memory_region_get_dirty_log_mask(mr);
         dirty_log_mask &= ~(1 << DIRTY_MEMORY_CODE);
