@@ -75,6 +75,9 @@ cheri_tag_txn_cpu_unregister(CheriTagTxn *txn)
 
     cheri_debug_assert(cpu->active == txn);
     cpu->nheld = txn->held_base;
+    if (cpu->nheld == 0 && cpu->debug_pending) {
+        cheri_tag_txn_raise_debug(txn->cpu);
+    }
     cpu->active = txn->outer;
 }
 

@@ -256,6 +256,12 @@ static inline QEMU_ALWAYS_INLINE void __tagblock_dma_clear(CheriTagBlock *block,
  */
 void cheri_tag_txn_exception_thrown(CPUState *cpu);
 
+/*
+ * Clear debug_pending and raise CPU_INTERRUPT_DEBUG, taking the BQL if it is
+ * not already held. Called once the vCPU has released its last tag lock.
+ */
+void cheri_tag_txn_raise_debug(CPUState *cpu);
+
 void cheri_tag_init(MemoryRegion *mr, uint64_t memory_size);
 
 /* Get a single tag */

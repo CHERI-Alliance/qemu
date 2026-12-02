@@ -836,8 +836,24 @@ void cheri_tag_txn_exception_thrown(CPUState *cpu)
         tagblock_unlock_write(txn_cpu->held[i]);
     }
     txn_cpu->nheld = 0;
+    if (txn_cpu->debug_pending) {
+        cheri_tag_txn_raise_debug(cpu);
+    }
     txn_cpu->active = NULL;
     txn_cpu->store_open = false;
+}
+
+void cheri_tag_txn_raise_debug(CPUState *cpu)
+{
+    CheriTagTxnCpu *txn_cpu = &cpu->cheri_txn;
+    txn_cpu->debug_pending = false;
+    if (!qemu_mutex_iothread_locked()) {
+        qemu_mutex_lock_iothread();
+        cpu_interrupt(cpu, CPU_INTERRUPT_DEBUG);
+        qemu_mutex_unlock_iothread();
+    } else {
+        cpu_interrupt(cpu, CPU_INTERRUPT_DEBUG);
+    }
 }
 
 /*

@@ -1739,6 +1739,19 @@ int probe_access_flags(CPUArchState *env, target_ulong addr, int size,
     return flags;
 }
 
+static inline QEMU_ALWAYS_INLINE void
+cheri_check_watchpoint(CPUState *cpu, vaddr addr, vaddr len, MemTxAttrs attrs,
+                       int flags, uintptr_t ra)
+{
+#if defined(TARGET_CHERI)
+    if (cpu->cheri_txn.nheld && cpu->watchpoint_hit != NULL) {
+        cpu->cheri_txn.debug_pending = true;
+        return;
+    }
+#endif
+    cpu_check_watchpoint(cpu, addr, len, attrs, flags, ra);
+}
+
 static inline QEMU_ALWAYS_INLINE void *
 probe_access_inlined(CPUArchState *env, target_ulong addr, int size,
                      MMUAccessType access_type, int mmu_idx, uintptr_t retaddr)
@@ -1766,8 +1779,8 @@ probe_access_inlined(CPUArchState *env, target_ulong addr, int size,
 #endif
                 access_type == MMU_DATA_STORE;
             int wp_access = is_write ? BP_MEM_WRITE : BP_MEM_READ;
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, wp_access, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   wp_access, retaddr);
         }
 
         /* Handle clean RAM pages.  */
@@ -2121,8 +2134,8 @@ load_helper(CPUArchState *env, target_ulong addr, MemOpIdx oi,
         /* Handle watchpoints.  */
         if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
             /* On watchpoint hit, this will longjmp out.  */
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, BP_MEM_READ, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   BP_MEM_READ, retaddr);
         }
 
         need_swap = size > 1 && (tlb_addr & TLB_BSWAP);
@@ -2540,14 +2553,14 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
      * must happen before any store.
      */
     if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
-        cpu_check_watchpoint(env_cpu(env), addr, size - size2,
-                             env_tlb(env)->d[mmu_idx].fulltlb[index].attrs,
-                             BP_MEM_WRITE, retaddr);
+        cheri_check_watchpoint(env_cpu(env), addr, size - size2,
+                               env_tlb(env)->d[mmu_idx].fulltlb[index].attrs,
+                               BP_MEM_WRITE, retaddr);
     }
     if (unlikely(tlb_addr2 & TLB_WATCHPOINT)) {
-        cpu_check_watchpoint(env_cpu(env), page2, size2,
-                             env_tlb(env)->d[mmu_idx].fulltlb[index2].attrs,
-                             BP_MEM_WRITE, retaddr);
+        cheri_check_watchpoint(env_cpu(env), page2, size2,
+                               env_tlb(env)->d[mmu_idx].fulltlb[index2].attrs,
+                               BP_MEM_WRITE, retaddr);
     }
     oi = make_memop_idx(MO_UB, mmu_idx);
     /*
@@ -2639,8 +2652,8 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
         /* Handle watchpoints.  */
         if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
             /* On watchpoint hit, this will longjmp out.  */
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, BP_MEM_WRITE, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   BP_MEM_WRITE, retaddr);
         }
 
         need_swap = size > 1 && (tlb_addr & TLB_BSWAP);
