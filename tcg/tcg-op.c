@@ -3072,7 +3072,6 @@ static void tcg_gen_qemu_st_i32_with_checked_addr_cond_invalidate(
 
     gen_rvfi_dii_set_mem_data_i32(w, addr, val, memop);
 
-    plugin_gen_mem_callbacks(addr, oi, QEMU_PLUGIN_MEM_W);
 #if defined(CONFIG_TCG_LOG_INSTR)
     if (tcg_ctx_logging_enabled) {
         gen_helper_qemu_log_instr_store32(cpu_env, addr, val, tcoi);
@@ -3085,6 +3084,7 @@ static void tcg_gen_qemu_st_i32_with_checked_addr_cond_invalidate(
         gen_cheri_break_loadlink(addr);
     }
 #endif
+    plugin_gen_mem_callbacks(addr, oi, QEMU_PLUGIN_MEM_W);
 
     if (swap) {
         tcg_temp_free_i32(swap);
@@ -3221,17 +3221,17 @@ void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
     }
 #endif
     gen_ldst_i64(INDEX_op_qemu_st_i64, val, addr, memop, idx);
+#if defined(TARGET_CHERI)
+    if (invalidate) {
+        gen_helper_cheri_tag_store_end_clear(cpu_env, addr, tcoi);
+    }
+#endif
+
     gen_rvfi_dii_set_mem_data_i64(w, addr, val, memop);
-    plugin_gen_mem_callbacks(addr, oi, QEMU_PLUGIN_MEM_W);
 
 #if defined(CONFIG_TCG_LOG_INSTR)
     if (tcg_ctx_logging_enabled) {
         gen_helper_qemu_log_instr_store64(cpu_env, addr, val, tcoi);
-    }
-#endif
-#if defined(TARGET_CHERI)
-    if (invalidate) {
-        gen_helper_cheri_tag_store_end_clear(cpu_env, addr, tcoi);
     }
 #endif
 
@@ -3240,6 +3240,8 @@ void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
         gen_cheri_break_loadlink(addr);
     }
 #endif
+
+    plugin_gen_mem_callbacks(addr, oi, QEMU_PLUGIN_MEM_W);
 
     if (tcoi) {
         tcg_temp_free_i32(tcoi);
