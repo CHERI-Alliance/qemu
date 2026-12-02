@@ -1683,11 +1683,13 @@ bool load_cap_from_memory_raw_tag_mmu_idx(
     CPUArchState *env, target_ulong *pesbt, target_ulong *cursor, uint32_t cb,
     const cap_register_t *source, target_ulong vaddr, uintptr_t retpc,
     hwaddr *physaddr, bool take_lock, tag_reader_lock_t *snapshot,
-    bool *raw_tag, int mmu_idx, bool all_raw)
+    bool *raw_tag, target_ulong *raw_pesbt, int mmu_idx, bool all_raw)
 {
     /*
      * If all_raw is set, we return tag, pesbt and cursor exactly as they are
      * stored in memory.
+     * If raw_pesbt is not NULL, and all_raw is false, *raw_pesbt receives the
+     * pesbt as stored in memory, before fixups.
      *
      * source/cb point to the authorizing capability. Generally, the caller
      * must have checked permissions for the memory read. We use the
@@ -1776,6 +1778,9 @@ retry:
         if (raw_tag) {
             *raw_tag = tag;
         }
+        if (raw_pesbt) {
+            *raw_pesbt = *pesbt;
+        }
         tag = cheri_tag_prot_clear_or_trap(env, vaddr, cb, source, prot, retpc,
                                            tag);
         if (tag) {
@@ -1803,10 +1808,10 @@ bool load_raw_cap_from_memory(CPUArchState *env, target_ulong *pesbt,
                               target_ulong *cursor, target_ulong vaddr,
                               uintptr_t retpc)
 {
-    return load_cap_from_memory_raw_tag_mmu_idx(env, pesbt, cursor, 0, NULL,
-                                                vaddr, retpc, NULL, true, NULL,
-                                                NULL, cpu_mmu_index(env, false),
-                                                /* all_raw */ true);
+    return load_cap_from_memory_raw_tag_mmu_idx(
+        env, pesbt, cursor, 0, NULL, vaddr, retpc, NULL, true, NULL, NULL, NULL,
+        cpu_mmu_index(env, false),
+        /* all_raw */ true);
 }
 
 bool load_cap_from_memory_raw_tag(CPUArchState *env, target_ulong *pesbt,
@@ -1818,7 +1823,7 @@ bool load_cap_from_memory_raw_tag(CPUArchState *env, target_ulong *pesbt,
 {
     return load_cap_from_memory_raw_tag_mmu_idx(
         env, pesbt, cursor, cb, source, vaddr, retpc, physaddr, take_lock,
-        snapshot, raw_tag, cpu_mmu_index(env, false),
+        snapshot, raw_tag, NULL, cpu_mmu_index(env, false),
         /* all_raw */ false);
 }
 
