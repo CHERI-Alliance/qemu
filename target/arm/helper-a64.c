@@ -527,6 +527,10 @@ uint64_t HELPER(paired_cmpxchg64_le)(CPUARMState *env, uint64_t addr,
 
 #if defined(TARGET_CHERI)
     CheriTagTxn txn;
+    if (!QEMU_IS_ALIGNED(addr, 16)) {
+        arm_cpu_do_unaligned_access(env_cpu(env), addr, MMU_DATA_STORE, mem_idx,
+                                    ra);
+    }
     cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra, true);
     cheri_tag_txn_lock(&txn);
 #endif /* TARGET_CHERI */
@@ -592,6 +596,10 @@ uint64_t HELPER(paired_cmpxchg64_be)(CPUARMState *env, uint64_t addr,
 
 #if defined(TARGET_CHERI)
     CheriTagTxn txn;
+    if (!QEMU_IS_ALIGNED(addr, 16)) {
+        arm_cpu_do_unaligned_access(env_cpu(env), addr, MMU_DATA_STORE, mem_idx,
+                                    ra);
+    }
     cheri_tag_txn_resolve(&txn, env, addr, 16, mem_idx, false, ra, true);
     cheri_tag_txn_lock(&txn);
 #endif /* TARGET_CHERI */
