@@ -3211,8 +3211,6 @@ void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
     }
 
     addr = plugin_prep_mem_callbacks(addr);
-    gen_rvfi_dii_set_field_zext_addr(MEM, mem_addr, addr);
-    gen_rvfi_dii_set_field(MEM, mem_wdata[0], val);
 
     TCGv_i32 tcoi = tcg_const_i32(make_memop_idx(memop, idx));
 #ifdef TARGET_CHERI
@@ -3519,21 +3517,15 @@ static void do_atomic_op_i32(TCGv_i32 ret, TCGv_cap_checked_ptr checked_addr,
 {
     ASSERT_IF_CHERI();
     gen_atomic_op_i32 gen;
+    MemOpIdx oi;
 
     memop = tcg_canonicalize_memop(memop, 0, 0);
 
     gen = table[memop & (MO_SIZE | MO_BSWAP)];
     tcg_debug_assert(gen != NULL);
 
-#ifdef CONFIG_SOFTMMU
-    {
-        TCGv_i32 oi = tcg_const_i32(make_memop_idx(memop & ~MO_SIGN, idx));
-        gen(ret, cpu_env, (TCGv)checked_addr, val, oi);
-        tcg_temp_free_i32(oi);
-    }
-#else
-    gen(ret, cpu_env, addr, val);
-#endif
+    oi = make_memop_idx(memop & ~MO_SIGN, idx);
+    gen(ret, cpu_env, (TCGv)checked_addr, val, tcg_constant_i32(oi));
 #if defined(TARGET_MIPS) || defined(TARGET_RISCV)
     gen_cheri_break_loadlink(checked_addr);
 #endif
