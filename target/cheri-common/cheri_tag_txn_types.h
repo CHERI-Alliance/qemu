@@ -105,6 +105,8 @@ typedef struct CheriTagTxnCpu {
      * TCG store helpers and the MIPS SWL/SWR/SDL/SDR handlers.
      */
     bool store_open;
+    /* Raise CPU_INTERRUPT_DEBUG once the last tag lock is released. */
+    bool debug_pending;
     CheriTagTxn store;
 } CheriTagTxnCpu;
 #endif /* CHERI_TAG_TXN_TYPES_H */
