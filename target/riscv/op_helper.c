@@ -208,13 +208,15 @@ static void do_cbo_zero(CPURISCVState *env, target_ulong address, uintptr_t ra)
         /*
          * The transaction holds the tag block's lock whilst we clear the
          * memory. The tags are cleared and the lock released when we commit.
-         * The begin_phys_write call clips the cbozlen to the end of the
-         * tagblock. A cache block never crosses one.
+         * The begin_phys_write call would shorten cbozlen to the end of the
+         * tag block but this cannot happen because the block is aligned and no
+         * larger than a page (checked at realize).
          */
         rcu_read_lock(); /* protect r from changes while we use it */
         r = qemu_ram_block_from_host(mem, /* round to page? */ false, &offs);
         if (r) {
             cheri_tag_txn_begin_phys_write(&txn, env, r, offs, &cbozlen);
+            g_assert(cbozlen == cpu->cfg.cboz_blocksize);
             memset(mem, 0, cbozlen);
             cheri_tag_txn_commit(&txn);
         } else {
