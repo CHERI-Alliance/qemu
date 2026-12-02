@@ -3272,16 +3272,8 @@ static void gen_compare_and_swap_pair(DisasContext *s, int rs, int rt,
         TCGv_i64 zero = tcg_constant_i64(0);
 
 #ifdef TARGET_CHERI
-        /*
-         * This is a horrible hack. Sadly, there is no MO_128, and two MO_64's
-         * might trap half way. However, because we know the alignment of
-         * clean_addr, clean_addr + 4 with MO_64 will cross enough tag
-         * boundaries to work.
-         */
-        TCGv_i64 checked_addr = tcg_temp_new_i64();
-        tcg_gen_addi_i64(checked_addr, (TCGv_i64)clean_addr, 4);
         TCGv_i32 tcoi = handle_conditional_invalidate_start(
-            (TCGv_cap_checked_ptr)checked_addr, MO_64, memidx);
+            clean_addr, MO_128 | MO_ALIGN, memidx);
 #endif
         /* Load the two words, in memory order.  */
         tcg_gen_qemu_ld_i64_with_checked_addr(d1, clean_addr, memidx,
@@ -3309,9 +3301,7 @@ static void gen_compare_and_swap_pair(DisasContext *s, int rs, int rt,
             false);
 
 #ifdef TARGET_CHERI
-        handle_conditional_invalidate_end((TCGv_cap_checked_ptr)checked_addr,
-                                          tcoi, store_happens);
-        tcg_temp_free_i64(checked_addr);
+        handle_conditional_invalidate_end(clean_addr, tcoi, store_happens);
         tcg_temp_free_i32(store_happens);
 #endif
         tcg_temp_free_i64(a2);
