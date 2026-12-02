@@ -1202,10 +1202,10 @@ static void riscv_cpu_realize(DeviceState *dev, Error **errp)
     }
 
     if(cpu->cfg.ext_icbom){
-        CHK_BLK_POW2(cbom_blocksize);
+        CHK_BLK_SIZE(cbom_blocksize);
     }
     if(cpu->cfg.ext_icboz){
-        CHK_BLK_POW2(cboz_blocksize);
+        CHK_BLK_SIZE(cboz_blocksize);
     }
 #ifdef TARGET_CHERI
     if (cpu->cfg.ext_cheri) {
