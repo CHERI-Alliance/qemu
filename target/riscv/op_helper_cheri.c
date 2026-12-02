@@ -393,33 +393,22 @@ static void lr_c_impl(CPUArchState *env, uint32_t dest_reg, uint32_t auth_reg,
         raise_unaligned_load_exception(env, addr, _host_return_address);
     }
     /*
-     * For the reservation, we need the raw memory content without any fixups
-     * (tag clearing, W stripped due to missing LM, ...).
+     * One read gives both: the tag and pesbt as stored in memory, for the
+     * reservation, and the tag, pesbt and cursor after fixups (tag clearing,
+     * permission stripping) for cd. The fixups do not change the cursor.
      */
     target_ulong raw_pesbt;
-    target_ulong raw_cursor;
-    tag_reader_lock_t snapshot;
-    bool raw_tag = load_cap_from_memory_raw_tag_mmu_idx(
-        env, &raw_pesbt, &raw_cursor, 0, NULL, addr, _host_return_address, NULL,
-        true /* take lock */, &snapshot, NULL, cpu_mmu_index(env, false),
-        true /* all_raw */);
-    /*
-     * For the memory content that we store in cd, we have to read and apply
-     * the fixups.
-     *
-     * TODO: This is inefficient. We may have to review the format of the
-     * internal reservation.
-     *
-     * TODO: Could load_cap_from_memory_raw return an indication if fixups had
-     * to be applied or not?
-     */
     target_ulong pesbt;
     target_ulong cursor;
-    bool tag = load_cap_from_memory_raw(env, &pesbt, &cursor, auth_reg, cbp,
-                                        addr, _host_return_address, NULL, true);
+    tag_reader_lock_t snapshot;
+    bool raw_tag, tag;
+    tag = load_cap_from_memory_raw_tag_mmu_idx(
+        env, &pesbt, &cursor, auth_reg, cbp, addr, _host_return_address, NULL,
+        true /* take lock */, &snapshot, &raw_tag, &raw_pesbt,
+        cpu_mmu_index(env, false), false /* all_raw */);
     /* If this didn't trap, update the lr state: */
     env->load_res = addr;
-    env->load_val = raw_cursor;
+    env->load_val = cursor;
     env->load_pesbt = raw_pesbt;
     env->load_tag = raw_tag;
     env->load_tagmem = snapshot.tagmem;
@@ -548,7 +537,7 @@ static target_ulong sc_c_impl(CPUArchState *env, uint32_t addr_reg,
 #endif /* CONFIG_RVFI_DII */
     current_tag = load_cap_from_memory_raw_tag_mmu_idx(
         env, &current_pesbt, &current_cursor, 0, NULL, addr,
-        _host_return_address, NULL, false, NULL, NULL,
+        _host_return_address, NULL, false, NULL, NULL, NULL,
         cpu_mmu_index(env, false), true);
 #ifdef CONFIG_RVFI_DII
     /* Restore the rmask */
