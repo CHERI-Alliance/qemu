@@ -116,6 +116,19 @@ void tcg_gen_mb(TCGBar mb_type)
     }
 }
 
+void tcg_gen_lowered_atomic_mb(void)
+{
+    if (tcg_ctx->tb_cflags & CF_PARALLEL) {
+        /*
+         * A lowered atomic replaces a host atomic, which is a full barrier.
+         * Taking the tag lock orders earlier accesses, and this barrier keeps
+         * later accesses from passing the atomic's store. Not needed on
+         * non-parallel translation blocks.
+         */
+        tcg_gen_mb(TCG_MO_ALL | TCG_BAR_SC);
+    }
+}
+
 /* 32 bit ops */
 
 void tcg_gen_movi_i32(TCGv_i32 ret, int32_t arg)
@@ -3364,6 +3377,7 @@ void tcg_gen_atomic_cmpxchg_i32_with_checked_addr(
             tcg_gen_mov_i32(retv, t1);
         }
         tcg_temp_free_i32(t1);
+        tcg_gen_lowered_atomic_mb();
     } else {
         ASSERT_IF_CHERI();
         gen_atomic_cx_i32 gen;
@@ -3418,6 +3432,7 @@ void tcg_gen_atomic_cmpxchg_i64_with_checked_addr(
             tcg_gen_mov_i64(retv, t1);
         }
         tcg_temp_free_i64(t1);
+        tcg_gen_lowered_atomic_mb();
     } else if ((memop & MO_SIZE) == MO_64) {
         ASSERT_IF_CHERI();
 #ifdef CONFIG_ATOMIC64
@@ -3509,6 +3524,7 @@ static void do_nonatomic_op_i32(TCGv_i32 ret, TCGv_cap_checked_ptr checked_addr,
     tcg_gen_ext_i32(ret, (new_val ? t2 : t1), memop);
     tcg_temp_free_i32(t1);
     tcg_temp_free_i32(t2);
+    tcg_gen_lowered_atomic_mb();
 }
 
 static void do_atomic_op_i32(TCGv_i32 ret, TCGv_cap_checked_ptr checked_addr,
@@ -3563,6 +3579,7 @@ static void do_nonatomic_op_i64(TCGv_i64 ret, TCGv_cap_checked_ptr checked_addr,
     tcg_gen_ext_i64(ret, (new_val ? t2 : t1), memop);
     tcg_temp_free_i64(t1);
     tcg_temp_free_i64(t2);
+    tcg_gen_lowered_atomic_mb();
 }
 
 static void do_atomic_op_i64(TCGv_i64 ret, TCGv_cap_checked_ptr checked_addr,
