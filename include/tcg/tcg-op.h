@@ -278,6 +278,7 @@ static inline void tcg_gen_br(TCGLabel *l)
 }
 
 void tcg_gen_mb(TCGBar);
+void tcg_gen_lowered_atomic_mb(void);
 
 /* Helper calls. */
 
