@@ -3304,6 +3304,7 @@ static void gen_compare_and_swap_pair(DisasContext *s, int rs, int rt,
         handle_conditional_invalidate_end(clean_addr, tcoi, store_happens);
         tcg_temp_free_i32(store_happens);
 #endif
+        tcg_gen_lowered_atomic_mb();
         tcg_temp_free_i64(a2);
         tcg_temp_free_i64(c1);
         tcg_temp_free_i64(c2);
