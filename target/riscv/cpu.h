@@ -635,6 +635,7 @@ struct RISCVCPUConfig {
 #ifdef TARGET_CHERI_RISCV_RVY
     uint8_t rvy_ver;
     char *rvy_spec;
+    bool _svyrg_svade;
 #endif
 #endif
 #endif
