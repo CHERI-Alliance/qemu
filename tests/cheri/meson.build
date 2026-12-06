@@ -50,6 +50,9 @@ cheri_tests = [
    'variants': cheri_tcg_variants},
   {'name': 'morello-untagged-atomic-ro', 'arch': 'morello',
    'variants': cheri_tcg_variants},
+  {'name': 'morello-top-page-wo-atomic', 'arch': 'morello',
+   'qemu_args': ['-M', 'virt,virtualization=on'],
+   'variants': cheri_tcg_variants},
   {'name': 'rv64y-seqlock-tearing', 'arch': 'rv64y',
    'variants': cheri_smp4_variants,
    'gdb_variants': {
