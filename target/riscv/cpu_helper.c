@@ -908,7 +908,8 @@ static bool rvy_cap_store_perm_fault(CPURISCVState *env, target_ulong pte,
 static bool rvy_cap_store_dirty_fault(CPURISCVState *env, target_ulong pte,
                                       bool first_stage, uint64_t status)
 {
-    return riscv_cpu_svyrg_active(env, first_stage, status) && !(pte & PTE_YD);
+    return riscv_cpu_svyrg_active(env, first_stage, status) &&
+           env_archcpu(env)->cfg._svyrg_svade && !(pte & PTE_YD);
 }
 
 static bool rvy_cap_store_page_fault(CPURISCVState *env, target_ulong pte,
@@ -1349,10 +1350,18 @@ restart:
         } else {
             /* if necessary, set accessed and dirty bits. */
             target_ulong updated_pte = pte | PTE_A;
+#if defined(TARGET_CHERI_RISCV_RVY) && !defined(TARGET_RISCV32)
+            uint64_t status = use_background ? env->vsstatus : env->mstatus;
+#endif
             switch (access_type) {
-#if defined(TARGET_CHERI_RISCV_V9) && !defined(TARGET_RISCV32)
+#if defined(TARGET_CHERI) && !defined(TARGET_RISCV32)
             case MMU_DATA_CAP_STORE:
+#if defined(TARGET_CHERI_RISCV_V9)
                 updated_pte |= PTE_CD;
+#elif defined(TARGET_CHERI_RISCV_RVY)
+                if (riscv_cpu_svyrg_active(env, first_stage, status))
+                    updated_pte |= PTE_YD;
+#endif
                 QEMU_FALLTHROUGH;
 #endif
             case MMU_DATA_STORE:
@@ -1457,7 +1466,6 @@ restart:
                 *prot |= PAGE_SC_TRAP;
             }
 #elif defined(TARGET_CHERI_RISCV_RVY) && !defined(TARGET_RISCV32)
-            uint64_t status = use_background ? env->vsstatus : env->mstatus;
             if (riscv_cpu_svyrg_active(env, first_stage, status)) {
                 /*
                  * RVY 0.9.10 Section 21.1, Table 66:
