@@ -244,7 +244,7 @@ void HELPER(cspecialrw)(CPUArchState *env, uint32_t cd, uint32_t cs,
     cap_register_t new_val = *get_readonly_capreg(env, cs);
     if (is_read) {
         cap_register_t csr_cap = ops->read(env, ops);
-        writeback_csrrw(env, csr_cap, cd, ops);
+        update_capreg(env, cd, &csr_cap);
     }
     if (is_write) {
         ops->write(env, ops, new_val, cap_get_cursor(&new_val), /*clen=*/true);
