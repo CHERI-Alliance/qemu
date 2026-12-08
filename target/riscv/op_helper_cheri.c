@@ -184,7 +184,7 @@ void HELPER(csrrci_cap)(CPUArchState *env, uint32_t csr, uint32_t rd,
 }
 
 #ifdef TARGET_CHERI_RISCV_V9
-static uint32_t csr_for_cspecialrw(enum CheriSCR scr)
+static int csr_for_cspecialrw(uint32_t scr)
 {
     switch (scr) {
     case CheriSCR_PCC:
@@ -221,8 +221,9 @@ static uint32_t csr_for_cspecialrw(enum CheriSCR scr)
         return CSR_STIDC;
     case CheriSCR_MTIDC:
         return CSR_MTIDC;
+    default:
+        return -1;
     }
-    assert(false);
 }
 
 void HELPER(cspecialrw)(CPUArchState *env, uint32_t cd, uint32_t cs,
@@ -233,12 +234,16 @@ void HELPER(cspecialrw)(CPUArchState *env, uint32_t cd, uint32_t cs,
     cpu_restore_state(env_cpu(env), _host_return_address);
 
     assert(index <= 31 && "Bug in translator?");
-    uint32_t csrno = csr_for_cspecialrw(index);
+    int csrno = csr_for_cspecialrw(index);
+    if (csrno < 0) {
+        riscv_raise_exception(env, RISCV_EXCP_ILLEGAL_INST,
+                              _host_return_address);
+    }
     riscv_csr_cap_ops *ops = get_csr_cap_info(csrno);
     assert(ops != NULL);
     bool is_write = cs != 0;
     bool is_read = cd != 0;
-    check_csr_cap_permissions(env, csrno, is_write, ops, GETPC());
+    check_csr_cap_permissions(env, csrno, is_write, ops, _host_return_address);
 
     // Make a copy of the write value in case cd == cs
     cap_register_t new_val = *get_readonly_capreg(env, cs);
