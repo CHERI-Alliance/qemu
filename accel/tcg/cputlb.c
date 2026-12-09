@@ -35,6 +35,7 @@
 #include "exec/translate-all.h"
 #include "trace/trace-root.h"
 #include "cheri_tagmem.h"
+#include "cheri_tag_txn.h"
 #include "tb-hash.h"
 #include "internal.h"
 #ifdef CONFIG_PLUGIN
@@ -1153,7 +1154,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
      * Getting tagmem can cause an invalidation, so best to do this before
      * any other entries are modified.
      */
-    uintptr_t tagmem = (uintptr_t)cheri_tagmem_for_addr(
+    uintptr_t tagmem = (uintptr_t)cheri_tag_block_for_fill(
         env, vaddr, section->mr->ram_block, xlat, sz, &prot, tag_setting);
     assert((tagmem & TLBENTRYCAP_MASK) == 0);
 #endif
@@ -1266,19 +1267,30 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
 
     if (prot & PAGE_LC_CLEAR) {
         desc->fulltlb[index].tagmem_read |= TLBENTRYCAP_FLAG_CLEAR;
+        tagmem = 0;
     }
     if (prot & PAGE_LC_TRAP) {
         desc->fulltlb[index].tagmem_read |= TLBENTRYCAP_FLAG_TRAP;
+        tagmem = 0;
     }
     if (prot & PAGE_LC_TRAP_ANY) {
         desc->fulltlb[index].tagmem_read |= TLBENTRYCAP_FLAG_TRAP_ANY;
+        tagmem = 0;
     }
     if (prot & PAGE_SC_CLEAR) {
         desc->fulltlb[index].tagmem_write |= TLBENTRYCAP_FLAG_CLEAR;
+        tagmem = 0;
     }
     if (prot & PAGE_SC_TRAP) {
         desc->fulltlb[index].tagmem_write |= TLBENTRYCAP_FLAG_TRAP;
+        tagmem = 0;
     }
+
+    /*
+     * Pages without tag memory have nothing for fast paths to lock or read.
+     * So they take slow path, like pages with tag flags.
+     */
+    tn.tagmem = (void *)tagmem;
 
 #endif
     desc->fulltlb[index].phys_addr = paddr_page;
@@ -1341,6 +1353,24 @@ void tlb_set_page(CPUState *cpu, target_ulong vaddr,
 }
 
 /*
+ * Check if the vCPU holds tag-block locks and the tlb address matches the addr
+ * page once the TLB_INVALID_MASK is ignored.
+ * This entry was filled with a full tlb_fill for this access within the
+ * current instruction, so the entry's permissions are valid for this address.
+ * A sub-page entry is valid for the access that filled it.
+ */
+static inline bool cheri_txn_tlb_hit(CPUArchState *env, target_ulong tlb_addr,
+                                     target_ulong addr)
+{
+#if defined(TARGET_CHERI)
+    return (env_cpu(env)->cheri_txn.nheld != 0 &&
+            tlb_hit(tlb_addr & ~TLB_INVALID_MASK, addr));
+#else
+    return false;
+#endif
+}
+
+/*
  * Note: tlb_fill() can trigger a resize of the TLB. This means that all of the
  * caller's prior references to the TLB table (e.g. CPUTLBEntry pointers) must
  * be discarded and looked up again (e.g. via tlb_entry()).
@@ -1354,6 +1384,9 @@ static void tlb_fill(CPUState *cpu, target_ulong addr, int size,
      * This is not a probe, so only valid return is success; failure
      * should result in exception + longjmp to the cpu loop.
      */
+#if defined(TARGET_CHERI) && defined(CONFIG_DEBUG_TCG)
+    assert(cpu->cheri_txn.nheld == 0);
+#endif
     ok = cpu->cc->tcg_ops->tlb_fill(cpu, addr, size,
                                     access_type, mmu_idx, false, retaddr);
     assert(ok);
@@ -1583,6 +1616,7 @@ probe_access_internal(CPUArchState *env, target_ulong addr, int fault_size,
     target_ulong tlb_addr, page_addr;
     size_t elt_ofs;
     int flags;
+    bool hit_page;
 
     switch (access_type) {
     case MMU_DATA_LOAD:
@@ -1618,12 +1652,19 @@ probe_access_internal(CPUArchState *env, target_ulong addr, int fault_size,
           TLBENTRYCAP_INVALID_WRITE_MASK) == TLBENTRYCAP_INVALID_WRITE_VALUE))
         tag_write_invalid = true;
 #endif
+    hit_page = tlb_hit_page(tlb_addr, page_addr);
 
-    if (!tlb_hit_page(tlb_addr, page_addr) || tag_write_invalid) {
+    if (!tag_write_invalid && !hit_page &&
+        cheri_txn_tlb_hit(env, tlb_addr, addr)) {
+        flags &= ~TLB_INVALID_MASK;
+    } else if (!hit_page || tag_write_invalid) {
         if (!victim_tlb_hit(env, mmu_idx, index, elt_ofs, page_addr,
                             access_type == MMU_DATA_CAP_STORE)) {
             CPUState *cs = env_cpu(env);
 
+#if defined(TARGET_CHERI) && defined(CONFIG_DEBUG_TCG)
+            assert(cs->cheri_txn.nheld == 0);
+#endif
             if (!cs->cc->tcg_ops->tlb_fill(cs, addr, fault_size, access_type,
                                            mmu_idx, nonfault, retaddr)) {
                 /* Non-faulting page table read failed.  */
@@ -1677,15 +1718,38 @@ int probe_access_full(CPUArchState *env, target_ulong addr,
     return flags;
 }
 
-
-int probe_access_flags(CPUArchState *env, target_ulong addr,
+int probe_access_flags(CPUArchState *env, target_ulong addr, int size,
                        MMUAccessType access_type, int mmu_idx,
                        bool nonfault, void **phost, uintptr_t retaddr)
 {
     CPUTLBEntryFull *full;
+    int flags;
 
-    return probe_access_full(env, addr, access_type, mmu_idx,
-                             nonfault, phost, &full, retaddr);
+    g_assert(-(addr | TARGET_PAGE_MASK) >= size);
+
+    flags = probe_access_internal(env, addr, size, access_type, mmu_idx,
+                                  nonfault, phost, &full, retaddr);
+
+    /* Handle clean RAM pages. */
+    if (unlikely(flags & TLB_NOTDIRTY)) {
+        notdirty_write(env_cpu(env), addr, size ? size : 1, full, retaddr);
+        flags &= ~TLB_NOTDIRTY;
+    }
+
+    return flags;
+}
+
+static inline QEMU_ALWAYS_INLINE void
+cheri_check_watchpoint(CPUState *cpu, vaddr addr, vaddr len, MemTxAttrs attrs,
+                       int flags, uintptr_t ra)
+{
+#if defined(TARGET_CHERI)
+    if (cpu->cheri_txn.nheld && cpu->watchpoint_hit != NULL) {
+        cpu->cheri_txn.debug_pending = true;
+        return;
+    }
+#endif
+    cpu_check_watchpoint(cpu, addr, len, attrs, flags, ra);
 }
 
 static inline QEMU_ALWAYS_INLINE void *
@@ -1715,13 +1779,13 @@ probe_access_inlined(CPUArchState *env, target_ulong addr, int size,
 #endif
                 access_type == MMU_DATA_STORE;
             int wp_access = is_write ? BP_MEM_WRITE : BP_MEM_READ;
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, wp_access, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   wp_access, retaddr);
         }
 
         /* Handle clean RAM pages.  */
         if (flags & TLB_NOTDIRTY) {
-            notdirty_write(env_cpu(env), addr, 1, full, retaddr);
+            notdirty_write(env_cpu(env), addr, size ? size : 1, full, retaddr);
         }
     }
 
@@ -2044,10 +2108,10 @@ load_helper(CPUArchState *env, target_ulong addr, MemOpIdx oi,
 
     /* If the TLB entry is for a different page, reload and try again.  */
     if (!tlb_hit(tlb_addr, addr)) {
-        if (!victim_tlb_hit(env, mmu_idx, index, tlb_off,
+        if ((code_read || !cheri_txn_tlb_hit(env, tlb_addr, addr)) &&
+            !victim_tlb_hit(env, mmu_idx, index, tlb_off,
                             addr & TARGET_PAGE_MASK, false)) {
-            tlb_fill(env_cpu(env), addr, size,
-                     access_type, mmu_idx, retaddr);
+            tlb_fill(env_cpu(env), addr, size, access_type, mmu_idx, retaddr);
             index = tlb_index(env, mmu_idx, addr);
             entry = tlb_entry(env, mmu_idx, addr);
         }
@@ -2070,8 +2134,8 @@ load_helper(CPUArchState *env, target_ulong addr, MemOpIdx oi,
         /* Handle watchpoints.  */
         if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
             /* On watchpoint hit, this will longjmp out.  */
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, BP_MEM_READ, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   BP_MEM_READ, retaddr);
         }
 
         need_swap = size > 1 && (tlb_addr & TLB_BSWAP);
@@ -2415,6 +2479,32 @@ store_memop(void *haddr, uint64_t val, MemOp op)
 static void full_stb_mmu(CPUArchState *env, target_ulong addr, uint64_t val,
                          MemOpIdx oi, uintptr_t retaddr);
 
+static inline void store_bytes_range(CPUArchState *env, target_ulong addr,
+                                     uint64_t val, bool big_endian, int start,
+                                     int end, int size, MemOpIdx oi,
+                                     uintptr_t retaddr)
+{
+    int i;
+    /*
+     * Not very efficient, but small.
+     * The loop has to go forwards to avoid self modifying code warnings on
+     * Windows.
+     */
+    if (big_endian) {
+        for (i = start; i < end; ++i) {
+            /* Big-endian extract.  */
+            uint8_t val8 = val >> (((size - 1) * 8) - (i * 8));
+            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+        }
+    } else {
+        for (i = start; i < end; ++i) {
+            /* Little-endian extract.  */
+            uint8_t val8 = val >> (i * 8);
+            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+        }
+    }
+}
+
 static void __attribute__((noinline))
 store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
                        uintptr_t retaddr, size_t size, uintptr_t mmu_idx,
@@ -2426,7 +2516,6 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
     target_ulong page1, page2, tlb_addr, tlb_addr2;
     MemOpIdx oi;
     size_t size2;
-    int i;
 
     /*
      * Ensure the second page is in the TLB.  Note that the first page
@@ -2442,7 +2531,8 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
 
     tlb_addr2 = tlb_addr_write(entry2);
     if (page1 != page2 && !tlb_hit_page(tlb_addr2, page2)) {
-        if (!victim_tlb_hit(env, mmu_idx, index2, tlb_off, page2, false)) {
+        if (!cheri_txn_tlb_hit(env, tlb_addr2, page2) &&
+            !victim_tlb_hit(env, mmu_idx, index2, tlb_off, page2, false)) {
             tlb_fill(env_cpu(env), page2, size2, MMU_DATA_STORE,
                      mmu_idx, retaddr);
             index2 = tlb_index(env, mmu_idx, page2);
@@ -2463,35 +2553,49 @@ store_helper_unaligned(CPUArchState *env, target_ulong addr, uint64_t val,
      * must happen before any store.
      */
     if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
-        cpu_check_watchpoint(env_cpu(env), addr, size - size2,
-                             env_tlb(env)->d[mmu_idx].fulltlb[index].attrs,
-                             BP_MEM_WRITE, retaddr);
+        cheri_check_watchpoint(env_cpu(env), addr, size - size2,
+                               env_tlb(env)->d[mmu_idx].fulltlb[index].attrs,
+                               BP_MEM_WRITE, retaddr);
     }
     if (unlikely(tlb_addr2 & TLB_WATCHPOINT)) {
-        cpu_check_watchpoint(env_cpu(env), page2, size2,
-                             env_tlb(env)->d[mmu_idx].fulltlb[index2].attrs,
-                             BP_MEM_WRITE, retaddr);
+        cheri_check_watchpoint(env_cpu(env), page2, size2,
+                               env_tlb(env)->d[mmu_idx].fulltlb[index2].attrs,
+                               BP_MEM_WRITE, retaddr);
     }
-
-    /*
-     * XXX: not efficient, but simple.
-     * This loop must go in the forward direction to avoid issues
-     * with self-modifying code in Windows 64-bit.
-     */
     oi = make_memop_idx(MO_UB, mmu_idx);
-    if (big_endian) {
-        for (i = 0; i < size; ++i) {
-            /* Big-endian extract.  */
-            uint8_t val8 = val >> (((size - 1) * 8) - (i * 8));
-            full_stb_mmu(env, addr + i, val8, oi, retaddr);
+    /*
+     * We need to check for a transaction which spans a TLB_MMIO and a non-MMIO
+     * page, so check for spanning 2 pages where exactly 1 of them is TLB_MMIO.
+     * Also check there is an active lock for THIS transaction (not an outer
+     * one).
+     */
+#if defined(TARGET_CHERI)
+    if (page1 != page2 && ((tlb_addr ^ tlb_addr2) & TLB_MMIO) &&
+        (env_cpu(env)->cheri_txn.active != NULL) &&
+        (env_cpu(env)->cheri_txn.active->addr == addr)) {
+        /*
+         * We need to write the non MMIO bytes first, as writes to MMIO
+         * need to be done without a tag lock. So we do the lock, modify,
+         * commit on the non-MMIO bytes first, then the MMIO bytes will be
+         * written through the MMIO path taking the BQL.
+         */
+        if (tlb_addr & TLB_MMIO) {
+            store_bytes_range(env, addr, val, big_endian, size - size2, size,
+                              size, oi, retaddr);
+            cheri_tag_txn_finish(env_cpu(env)->cheri_txn.active);
+            store_bytes_range(env, addr, val, big_endian, 0, size - size2, size,
+                              oi, retaddr);
+        } else {
+            store_bytes_range(env, addr, val, big_endian, 0, size - size2, size,
+                              oi, retaddr);
+            cheri_tag_txn_finish(env_cpu(env)->cheri_txn.active);
+            store_bytes_range(env, addr, val, big_endian, size - size2, size,
+                              size, oi, retaddr);
         }
-    } else {
-        for (i = 0; i < size; ++i) {
-            /* Little-endian extract.  */
-            uint8_t val8 = val >> (i * 8);
-            full_stb_mmu(env, addr + i, val8, oi, retaddr);
-        }
+        return;
     }
+#endif
+    store_bytes_range(env, addr, val, big_endian, 0, size, size, oi, retaddr);
 }
 
 static inline void QEMU_ALWAYS_INLINE
@@ -2521,10 +2625,12 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
 
     /* If the TLB entry is for a different page, reload and try again.  */
     if (!tlb_hit(tlb_addr, addr)) {
-        if (!victim_tlb_hit(env, mmu_idx, index, tlb_off,
+        /* Possible that this is a sub-page hit */
+        if (!cheri_txn_tlb_hit(env, tlb_addr, addr) &&
+            !victim_tlb_hit(env, mmu_idx, index, tlb_off,
                             addr & TARGET_PAGE_MASK, false)) {
-            tlb_fill(env_cpu(env), addr, size, MMU_DATA_STORE,
-                     mmu_idx, retaddr);
+            tlb_fill(env_cpu(env), addr, size, MMU_DATA_STORE, mmu_idx,
+                     retaddr);
             index = tlb_index(env, mmu_idx, addr);
             entry = tlb_entry(env, mmu_idx, addr);
         }
@@ -2546,8 +2652,8 @@ store_helper(CPUArchState *env, target_ulong addr, uint64_t val,
         /* Handle watchpoints.  */
         if (unlikely(tlb_addr & TLB_WATCHPOINT)) {
             /* On watchpoint hit, this will longjmp out.  */
-            cpu_check_watchpoint(env_cpu(env), addr, size,
-                                 full->attrs, BP_MEM_WRITE, retaddr);
+            cheri_check_watchpoint(env_cpu(env), addr, size, full->attrs,
+                                   BP_MEM_WRITE, retaddr);
         }
 
         need_swap = size > 1 && (tlb_addr & TLB_BSWAP);
@@ -2708,7 +2814,42 @@ static inline void cpu_store_helper(CPUArchState *env, target_ulong addr,
                                     uint64_t val, MemOpIdx oi, uintptr_t ra,
                                     FullStoreHelper *full_store)
 {
+#if defined(TARGET_CHERI)
+    CheriTagTxn txn;
+    MemOp memop = get_memop(oi);
+    int size = memop_size(memop);
+    int mmu_idx = get_mmuidx(oi);
+
+    if (cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, true, ra,
+                              false)) {
+        cheri_tag_txn_lock(&txn);
+        cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
+        cheri_tag_txn_clear_tags(&txn);
+        cheri_tag_txn_commit(&txn);
+    } else {
+        /*
+         * The non-faulting resolve failed, so the store should fault, but it is
+         * possible that another hart could have made the PTE valid in-between.
+         * So we first check if the access is misaligned, as if it is the store
+         * should fault with an alignment fault. Otherwise we take the resolve
+         * again with faulting enabled.
+         */
+        if (addr & ((1 << get_alignment_bits(memop)) - 1)) {
+            /* This store will raise an alignment fault */
+            cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
+            g_assert_not_reached();
+        } else {
+            cheri_tag_txn_resolve(&txn, env, addr, size, mmu_idx, false, ra,
+                                  false);
+            cheri_tag_txn_lock(&txn);
+            cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
+            cheri_tag_txn_clear_tags(&txn);
+            cheri_tag_txn_commit(&txn);
+        }
+    }
+#else
     cpu_store_helper_no_log(env, addr, val, oi, ra, full_store);
+#endif
     log_instr_store_int(env, addr, val, oi);
 }
 

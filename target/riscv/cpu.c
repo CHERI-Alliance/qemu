@@ -759,6 +759,9 @@ static void riscv_cpu_reset(DeviceState *dev)
     riscv_cpu_update_mask(env);
     cs->exception_index = RISCV_EXCP_NONE;
     env->load_res = -1;
+#if defined(TARGET_CHERI)
+    env->load_seq = 0;
+#endif
     set_default_nan_mode(1, &env->fp_status);
 
 #ifndef CONFIG_USER_ONLY
@@ -1199,10 +1202,10 @@ static void riscv_cpu_realize(DeviceState *dev, Error **errp)
     }
 
     if(cpu->cfg.ext_icbom){
-        CHK_BLK_POW2(cbom_blocksize);
+        CHK_BLK_SIZE(cbom_blocksize);
     }
     if(cpu->cfg.ext_icboz){
-        CHK_BLK_POW2(cboz_blocksize);
+        CHK_BLK_SIZE(cboz_blocksize);
     }
 #ifdef TARGET_CHERI
     if (cpu->cfg.ext_cheri) {
