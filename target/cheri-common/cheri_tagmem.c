@@ -517,9 +517,8 @@ static inline void *cheri_tag_block_from_tlb(CPUArchState *env,
      */
 #ifdef CONFIG_DEBUG_TCG
     CPUTLBEntry *entry = tlb_entry(env, mmu_idx, vaddr);
-    g_assert(tlb_hit((isWrite ? tlb_addr_write(entry) : entry->addr_read) &
-                         ~TLB_INVALID_MASK,
-                     vaddr));
+    g_assert(tlb_hit_ignore_invalid(
+        (isWrite ? tlb_addr_write(entry) : entry->addr_read), vaddr));
 #endif
     CPUTLBEntryFull *pfull =
         &env_tlb(env)->d[mmu_idx].fulltlb[tlb_index(env, mmu_idx, vaddr)];
@@ -570,6 +569,33 @@ static void cheri_tag_atomic_resolve(CPUArchState *env, uintptr_t pc,
     }
 }
 
+/*
+ * Probe for an atomic load, returning true when range vaddr to vaddr + size is
+ * readable.
+ * An atomic RMW's load runs under the tag lock, where a TLB miss would issue
+ * a tlb fill with the lock held. Call this after the write-side probe so
+ * store faults keep priority. MMIO pages pass.
+ */
+static bool cheri_tag_probe_atomic_load(CPUArchState *env, target_ulong vaddr,
+                                        int size, int mmu_idx, bool non_fault,
+                                        uintptr_t pc)
+{
+    void *host, *tagmem;
+    int access_flags =
+        probe_access_flags_fast(env, vaddr, size, MMU_DATA_LOAD, mmu_idx,
+                                non_fault, &host, &tagmem, pc);
+    if (access_flags & TLB_INVALID_MASK) {
+        return false;
+    }
+    return true;
+}
+
+#define RETURN_TXN_FAILED(t)                                                   \
+    {                                                                          \
+        t->flags |= CHERI_TAG_TXN_FAILED;                                      \
+        t->host = NULL;                                                        \
+        return false;                                                          \
+    }
 /*
  * Resolve the tagblocks required for a data store transaction.
  * This touches at most two capabilities
@@ -643,9 +669,7 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                                 non_fault, &host[0], &blocks[0], pc);
 
     if (access_flags[0] & TLB_INVALID_MASK) {
-        txn->flags |= CHERI_TAG_TXN_FAILED;
-        txn->host = NULL;
-        return false;
+        RETURN_TXN_FAILED(txn);
     }
     if (page_first == page_last) {
         host[1] = host[0];
@@ -662,14 +686,11 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                 env, page_last, size - first_size, MMU_DATA_STORE, mmu_idx,
                 non_fault, &host[1], &blocks[1], pc);
             if (access_flags[1] & TLB_INVALID_MASK) {
-                txn->flags |= CHERI_TAG_TXN_FAILED;
-                txn->host = NULL;
-                return false;
+                RETURN_TXN_FAILED(txn);
             }
             /* Check if the probe evicted the first entry */
-            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, vaddr)) &
-                            ~TLB_INVALID_MASK,
-                        vaddr)) {
+            if (tlb_hit_ignore_invalid(
+                    tlb_addr_write(tlb_entry(env, mmu_idx, vaddr)), vaddr)) {
                 break;
             }
 
@@ -677,18 +698,30 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                 env, vaddr, first_size, MMU_DATA_STORE, mmu_idx, non_fault,
                 &host[0], &blocks[0], pc);
             if (access_flags[0] & TLB_INVALID_MASK) {
-                txn->flags |= CHERI_TAG_TXN_FAILED;
-                txn->host = NULL;
-                return false;
+                RETURN_TXN_FAILED(txn);
             }
 
             /* And then check that didn't evict the second */
-            if (tlb_hit(tlb_addr_write(tlb_entry(env, mmu_idx, page_last)) &
-                            ~TLB_INVALID_MASK,
-                        page_last)) {
+            if (tlb_hit_ignore_invalid(
+                    tlb_addr_write(tlb_entry(env, mmu_idx, page_last)),
+                    page_last)) {
                 break;
             }
             tries--;
+        }
+    }
+    if (atomic) {
+        if (cheri_tag_probe_atomic_load(env, vaddr, first_size, mmu_idx,
+                                        non_fault, pc)) {
+            if (page_first != page_last) {
+                if (!cheri_tag_probe_atomic_load(env, page_last,
+                                                 size - first_size, mmu_idx,
+                                                 non_fault, pc)) {
+                    RETURN_TXN_FAILED(txn);
+                }
+            }
+        } else {
+            RETURN_TXN_FAILED(txn);
         }
     }
     for (int i = 0; i < caps; i++) {
@@ -727,6 +760,10 @@ void cheri_tag_txn_resolve_cap(CheriTagTxn *txn, CPUArchState *env,
     void *host_addr =
         probe_cap_write_fast(env, vaddr, CHERI_CAP_SIZE, mmu_idx, pc, &tagmem);
     clear_capcause_reg(env);
+    if (atomic) {
+        cheri_tag_probe_atomic_load(env, vaddr, CHERI_CAP_SIZE, mmu_idx, false,
+                                    pc);
+    }
     if (host_addr == NULL) {
         txn->host = host_addr;
         cheri_tag_atomic_resolve(env, pc, atomic);
@@ -900,11 +937,12 @@ void cheri_tag_store_begin(CPUArchState *env, target_ulong vaddr, MemOpIdx oi,
     MemOp memop = get_memop(oi);
     int size = memop_size(memop);
     int mmu_idx = get_mmuidx(oi);
-
     cheri_debug_assert(!txn_cpu->store_open);
     /* Try the resolve_fastcap path else fall back to the slow path */
     if (!cheri_tag_txn_resolve_fastcap(env, txn_cpu, vaddr, size, mmu_idx,
-                                       pc)) {
+                                       pc) ||
+        (atomic &&
+         !cheri_tag_probe_atomic_load(env, vaddr, size, mmu_idx, true, pc))) {
         if (!cheri_tag_txn_resolve(&txn_cpu->store, env, vaddr, size, mmu_idx,
                                    true, pc, atomic)) {
             /* A failed resolve means we expect the store to fault */

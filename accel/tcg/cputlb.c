@@ -1364,7 +1364,7 @@ static inline bool cheri_txn_tlb_hit(CPUArchState *env, target_ulong tlb_addr,
 {
 #if defined(TARGET_CHERI)
     return (env_cpu(env)->cheri_txn.nheld != 0 &&
-            tlb_hit(tlb_addr & ~TLB_INVALID_MASK, addr));
+            tlb_hit_ignore_invalid(tlb_addr, addr));
 #else
     return false;
 #endif

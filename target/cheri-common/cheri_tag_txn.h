@@ -318,6 +318,8 @@ cheri_tag_txn_init_cap(CheriTagTxn *txn, CPUState *cpu, CheriTagBlock *block,
  * memory that is not RAM that involves restarting in an exclusive section.
  * Atomic = false indicates it is a plain store.
  * This affects the resolve, resolve_cap and cheri_tag_store_begin functions.
+ * When atomic is true resolve also probes the read side before locking, because
+ * an atomic loads under the lock.
  */
 bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
                            target_ulong vaddr, int size, int mmu_idx,
