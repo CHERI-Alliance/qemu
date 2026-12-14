@@ -356,8 +356,7 @@ static inline QEMU_ALWAYS_INLINE void cheri_tag_txn_clear_tags(CheriTagTxn *txn)
     if ((txn->flags & CHERI_TAG_TXN_FAILED)) {
         return;
     }
-    if (unlikely(txn->flags & CHERI_TAG_TXN_LOG) &&
-        !(txn->flags & CHERI_TAG_TXN_VIRT)) {
+    if (unlikely(txn->flags & CHERI_TAG_TXN_LOG)) {
         cheri_tag_txn_log_tags(txn);
     }
     for (nspan = 0; nspan < txn->nspans; nspan++) {
@@ -391,6 +390,9 @@ static inline QEMU_ALWAYS_INLINE void cheri_tag_txn_clear_tag(CheriTagTxn *txn)
     }
     cheri_debug_assert(txn->nspans == 1);
     cheri_debug_assert(txn->span[0].end == txn->span[0].first + 1);
+    if (unlikely(txn->flags & CHERI_TAG_TXN_LOG)) {
+        cheri_tag_txn_log_tags(txn);
+    }
     __tagblock_tag_clear(txn->span[0].block, txn->span[0].first);
 }
 

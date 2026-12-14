@@ -84,6 +84,7 @@ typedef struct CheriTagTxn {
     /* Capabilities whose tags may change */
     CheriTagTxnSpan span[CHERI_TAG_TXN_MAX];
     void *host;    /* Host address for first byte, null for IO/failed resolve */
+    void *host_last; /* Host address of first byte on second page of virt txn */
     uint64_t addr; /* GVA or RAM offset for a physical transaction */
     struct CheriTagTxn *outer; /* Parent transaction */
     uint8_t nlocks;            /* Used entries in lock */

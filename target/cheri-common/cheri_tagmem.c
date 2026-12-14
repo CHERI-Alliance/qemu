@@ -590,6 +590,15 @@ static bool cheri_tag_probe_atomic_load(CPUArchState *env, target_ulong vaddr,
     return true;
 }
 
+static inline uint8_t cheri_tag_txn_virt_flags(CPUArchState *env)
+{
+    if (qemu_loglevel_mask(CPU_LOG_INSTR) &&
+        qemu_log_instr_check_enabled(env)) {
+        return CHERI_TAG_TXN_VIRT | CHERI_TAG_TXN_LOG;
+    }
+    return CHERI_TAG_TXN_VIRT;
+}
+
 #define RETURN_TXN_FAILED(t)                                                   \
     {                                                                          \
         t->flags |= CHERI_TAG_TXN_FAILED;                                      \
@@ -617,7 +626,7 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
 
     cheri_debug_assert(size > 0);
 
-    cheri_tag_txn_init(txn, env_cpu(env), CHERI_TAG_TXN_VIRT);
+    cheri_tag_txn_init(txn, env_cpu(env), cheri_tag_txn_virt_flags(env));
     txn->addr = vaddr;
     offset[0] = QEMU_ALIGN_DOWN(vaddr, CHERI_CAP_SIZE);
     offset[1] = QEMU_ALIGN_DOWN(vaddr + size - 1, CHERI_CAP_SIZE);
@@ -740,6 +749,10 @@ bool cheri_tag_txn_resolve(CheriTagTxn *txn, CPUArchState *env,
         }
     }
     txn->host = host[0];
+    txn->host_last = NULL;
+    if (page_first != page_last) {
+        txn->host_last = host[1];
+    }
     return true;
 }
 
@@ -750,10 +763,7 @@ void cheri_tag_txn_resolve_cap(CheriTagTxn *txn, CPUArchState *env,
     void *tagmem;
     uintptr_t tagmem_flags;
     cheri_debug_assert(QEMU_ALIGN_DOWN(vaddr, CHERI_CAP_SIZE) == vaddr);
-    cheri_tag_txn_init(txn, env_cpu(env),
-                       qemu_log_instr_enabled(env)
-                           ? (CHERI_TAG_TXN_VIRT | CHERI_TAG_TXN_LOG)
-                           : CHERI_TAG_TXN_VIRT);
+    cheri_tag_txn_init(txn, env_cpu(env), cheri_tag_txn_virt_flags(env));
     txn->addr = vaddr;
     store_capcause_reg(env, reg);
     /* Note: this probe will handle any store cap faults */
@@ -838,19 +848,46 @@ void cheri_tag_txn_resolve_phys_store(CheriTagTxn *txn, CPUArchState *env,
 void cheri_tag_txn_log_tags(CheriTagTxn *txn)
 {
     int i, span_idx;
-    ram_addr_t addr;
+    target_ulong base, base_page, base_off, off, va;
+    void *host_base, *host;
     bool old_tag;
+    int count = 0;
+    base = QEMU_ALIGN_DOWN(txn->addr, CHERI_CAP_SIZE);
+    base_page = base & TARGET_PAGE_MASK;
+    base_off = base & ~TARGET_PAGE_MASK;
+    host_base = txn->host - (txn->addr - base);
+
     for (span_idx = 0; span_idx < txn->nspans; span_idx++) {
         for (i = txn->span[span_idx].first; i < txn->span[span_idx].end; i++) {
+            off = i * CHERI_CAP_SIZE;
             old_tag = __tagblock_tag_get(txn->span[span_idx].block, i);
             if (old_tag) {
-                addr = QEMU_ALIGN_DOWN(txn->addr, CHERI_CAP_SIZE) +
-                       (i - txn->span[span_idx].first) * CHERI_CAP_SIZE;
-                qemu_log_instr_extra(txn->cpu->env_ptr,
-                                     "    Cap Tag ramaddr Write [" RAM_ADDR_FMT
-                                     "] %d -> 0\n",
-                                     addr, old_tag);
+                if (txn->flags & CHERI_TAG_TXN_VIRT) {
+                    if (off >= base_off) {
+                        /* We are on the first page */
+                        va = base_page + off;
+                        host = host_base + (va - base);
+                    } else {
+                        /* We are on the second page */
+                        va = base_page + TARGET_PAGE_SIZE + off;
+                        host = txn->host_last + off;
+                    }
+                    qemu_log_instr_extra(txn->cpu->env_ptr,
+                                         "    Cap Tag Write [" TARGET_FMT_lx
+                                         "/" RAM_ADDR_FMT "] %d -> 0\n",
+                                         va, qemu_ram_addr_from_host(host),
+                                         old_tag);
+                } else {
+                    qemu_log_instr_extra(
+                        txn->cpu->env_ptr,
+                        "    Cap Tag ramaddr Write [" RAM_ADDR_FMT
+                        "] %d -> 0\n",
+                        QEMU_ALIGN_DOWN(txn->addr, CHERI_CAP_SIZE) +
+                            count * CHERI_CAP_SIZE,
+                        old_tag);
+                }
             }
+            count++;
         }
     }
 }
@@ -914,7 +951,7 @@ cheri_tag_txn_resolve_fastcap(CPUArchState *env, CheriTagTxnCpu *txn_cpu,
         /* Check we got a real tagblock */
         if (block && ((flags & TLB_INVALID_MASK) == 0)) {
             txn->cpu = env_cpu(env);
-            txn->flags = CHERI_TAG_TXN_VIRT;
+            txn->flags = cheri_tag_txn_virt_flags(env);
             txn->addr = vaddr;
             txn->host = host;
             txn->lock[0] = block;
