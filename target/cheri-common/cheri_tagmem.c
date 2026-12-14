@@ -895,10 +895,12 @@ void cheri_tag_txn_log_tags(CheriTagTxn *txn)
 void cheri_tag_txn_log_tag_write(CheriTagTxn *txn)
 {
     bool old_tag = __tagblock_tag_get(txn->span[0].block, txn->span[0].first);
+    /* Print the address in full, padded to the target address width */
     qemu_maybe_log_instr_extra(
         txn->cpu->env_ptr,
-        "    Cap Tag Write [" TARGET_FMT_lx "/" RAM_ADDR_FMT "] %d -> 1\n",
-        txn->addr, qemu_ram_addr_from_host(txn->host), old_tag);
+        "    Cap Tag Write [%0*" PRIx64 "/" RAM_ADDR_FMT "] %d -> 1\n",
+        TARGET_LONG_BITS / 4, txn->addr,
+        qemu_ram_addr_from_host(txn->host), old_tag);
 }
 
 void cheri_tag_txn_exception_thrown(CPUState *cpu)
