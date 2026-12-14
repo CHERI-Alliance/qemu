@@ -880,7 +880,7 @@ void cheri_tag_txn_log_tags(CheriTagTxn *txn)
                 } else {
                     qemu_log_instr_extra(
                         txn->cpu->env_ptr,
-                        "    Cap Tag ramaddr Write [" RAM_ADDR_FMT
+                        "    Cap Tag ramaddr Write [%" PRIx64
                         "] %d -> 0\n",
                         QEMU_ALIGN_DOWN(txn->addr, CHERI_CAP_SIZE) +
                             count * CHERI_CAP_SIZE,

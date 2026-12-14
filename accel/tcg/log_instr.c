@@ -1662,7 +1662,8 @@ void helper_qemu_log_instr_store32(CPUArchState *env, target_ulong addr,
 
 void helper_log_value(CPUArchState *env, const void* ptr, uint64_t value)
 {
-    qemu_maybe_log_instr_extra(env, "%s: " TARGET_FMT_plx "\n", ptr, value);
+    qemu_maybe_log_instr_extra(env, "%s: " TARGET_FMT_plx "\n",
+                               (const char *)ptr, value);
 }
 
 static void emit_nop_start(CPUArchState *env, target_ulong pc) {}

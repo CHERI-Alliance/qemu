@@ -182,7 +182,7 @@ void helper_cheri_debug_message(CPUArchState *env, target_ulong pc)
             " bytes starting at 0x" TARGET_FMT_lx "\r\n", length, vaddr);
         GString *strbuf = g_string_new(NULL);
         do_hexdump(strbuf, buffer, length, vaddr);
-        qemu_log_instr_extra(env, "%s", strbuf);
+        qemu_log_instr_extra(env, "%s", strbuf->str);
         g_string_free(strbuf, true);
     } else {
         assert(false && "logic error");

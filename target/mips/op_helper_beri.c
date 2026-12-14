@@ -40,7 +40,7 @@
 uint64_t helper_mfc0_rtc64(CPUMIPSState *env)
 {
     if (!is_beri_or_cheri(env)) {
-        qemu_maybe_log_instr_extra(env, "Error: Attempted to use BERI RTC64",
+        qemu_maybe_log_instr_extra(env, "Error: Attempted to use BERI RTC64"
             " register for non-BERI CPU %s\n", env->cpu_model->name);
         do_raise_exception(env, EXCP_RI, GETPC());
     }
