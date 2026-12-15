@@ -14,7 +14,9 @@
 #include "cpu.h"
 #include "internals.h"
 #include "idau.h"
-
+#if defined(TARGET_CHERI)
+#include "cheri_tag_txn.h"
+#endif
 
 typedef struct S1Translate {
     ARMMMUIdx in_mmu_idx;
@@ -422,6 +424,9 @@ static uint64_t arm_casq_ptw(CPUARMState *env, uint64_t old_val,
 {
     uint64_t cur_val;
     void *host = ptw->out_host;
+    bool written = false;
+    /* Cast to void to squash unused warnings in non-CHERI builds. */
+    (void)written;
 
     if (unlikely(!host)) {
         fi->type = ARMFault_UnsuppAtomicUpdate;
@@ -456,16 +461,30 @@ static uint64_t arm_casq_ptw(CPUARMState *env, uint64_t old_val,
         ptw->out_rw = true;
     }
 
+#if defined(TARGET_CHERI)
+    /*
+     * Updating the descriptor is a data write so we should lock its tag block
+     * across the CAS operation and clear its tags if the CAS succeeded.
+     */
+    CheriTagTxn txn;
+    ram_addr_t offset;
+    RAMBlock *rb = qemu_ram_block_from_host(host, false, &offset);
+    size_t length = sizeof(uint64_t);
+    cheri_tag_txn_resolve_phys(&txn, env, rb, offset, &length);
+    cheri_tag_txn_lock(&txn);
+#endif
 #ifdef CONFIG_ATOMIC64
     if (ptw->out_be) {
         old_val = cpu_to_be64(old_val);
         new_val = cpu_to_be64(new_val);
         cur_val = qatomic_cmpxchg__nocheck((uint64_t *)host, old_val, new_val);
+        written = (cur_val == old_val);
         cur_val = be64_to_cpu(cur_val);
     } else {
         old_val = cpu_to_le64(old_val);
         new_val = cpu_to_le64(new_val);
         cur_val = qatomic_cmpxchg__nocheck((uint64_t *)host, old_val, new_val);
+        written = (cur_val == old_val);
         cur_val = le64_to_cpu(cur_val);
     }
 #else
@@ -486,16 +505,25 @@ static uint64_t arm_casq_ptw(CPUARMState *env, uint64_t old_val,
         cur_val = ldq_be_p(host);
         if (cur_val == old_val) {
             stq_be_p(host, new_val);
+            written = true;
         }
     } else {
         cur_val = ldq_le_p(host);
         if (cur_val == old_val) {
             stq_le_p(host, new_val);
+            written = true;
         }
     }
     if (!locked) {
         qemu_mutex_unlock_iothread();
     }
+#endif
+
+#if defined(TARGET_CHERI)
+    if (written) {
+        cheri_tag_txn_clear_tags(&txn);
+    }
+    cheri_tag_txn_commit(&txn);
 #endif
 
     return cur_val;
