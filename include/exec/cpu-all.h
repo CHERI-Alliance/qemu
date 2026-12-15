@@ -428,6 +428,25 @@ static inline bool tlb_hit(target_ulong tlb_addr, target_ulong addr)
     return tlb_hit_page(tlb_addr, addr & TARGET_PAGE_MASK);
 }
 
+/**
+ * tlb_hit_ignore_invalid: return true if @addr is a hit against a TLB entry
+ * @tlb_addr whose fill set TLB_INVALID_MASK. For use only within the
+ * instruction which caused the fill. Ignores a tlb_addr == -1 which indicates
+ * an empty comparator.
+ *
+ * @addr: virtual address to test (need not be page aligned)
+ * @tlb_addr: TLB entry address (a CPUTLBEntry addr_read/write/code value)
+ */
+static inline bool tlb_hit_ignore_invalid(target_ulong tlb_addr,
+                                          target_ulong addr)
+{
+    if (tlb_addr == (target_ulong)-1) {
+        return false;
+    } else {
+        return tlb_hit(tlb_addr & ~TLB_INVALID_MASK, addr);
+    }
+}
+
 #ifdef CONFIG_TCG
 /* accel/tcg/translate-all.c */
 void dump_exec_info(GString *buf);

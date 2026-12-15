@@ -29,6 +29,18 @@
 #include "exec/helper-proto.h"
 #include "exec/helper-gen.h"
 
+/*
+ * CHERI associates a lock with every capability sized word in order to
+ * provide tag memory. As this cost is already being paid, extra atomics
+ * are not needed for writes, although reads that do not require a tag may
+ * very well still need them.
+ */
+#ifdef TARGET_CHERI
+#define ALL_WRITES_ATOMIC 1
+#else
+#define ALL_WRITES_ATOMIC 0
+#endif
+
 /* Basic output routines.  Not for general consumption.  */
 
 void tcg_gen_op1(TCGOpcode, TCGArg);
@@ -266,6 +278,7 @@ static inline void tcg_gen_br(TCGLabel *l)
 }
 
 void tcg_gen_mb(TCGBar);
+void tcg_gen_lowered_atomic_mb(void);
 
 /* Helper calls. */
 
@@ -935,14 +948,33 @@ static inline void tcg_gen_qemu_st64(TCGv_i64 ret, TCGv addr, int mem_index)
     tcg_gen_qemu_st_i64(ret, addr, mem_index, MO_TEUQ);
 }
 #endif
-// The same as tcg_gen_qemu_st_i64_with_checked_addr but takes a boolean option
-// as to whether a tag clear should take place.
+/*
+ * This is tcg_gen_qemu_st_i64_with_checked_addr but with the tag transaction
+ * split into two flags. open_txn opens the store transaction before the store
+ * (cheri_tag_store_begin). invalidate clears the overwritten tags and closes
+ * it (cheri_tag_store_end_clear) after the store.
+ * open_txn without invalidate is not allowed because it would leave the tag
+ * block locked. invalidate without open_txn requires the caller to have called
+ * cheri_tag_store_begin for the same address before this store. With neither,
+ * the caller must handle tags itself using
+ * handle_conditional_invalidate_start/end below.
+ */
 void tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate(
     TCGv_i64 val, TCGv_cap_checked_ptr addr, TCGArg idx, MemOp memop,
-    bool invalidate);
-// To be used in conjunction with
-// tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate to manually clear a
-// tag
+    bool invalidate, bool open_txn);
+
+/*
+ * To be used in conjunction with
+ * tcg_gen_qemu_st_i64_with_checked_addr_cond_invalidate to manually clear a
+ * tag. Call start before the operation, and end after. Pass the return of
+ * start as the @oi argument to end.
+ */
+
+TCGv_i32 handle_conditional_invalidate_start(TCGv_cap_checked_ptr checked_addr,
+                                             MemOp memop, TCGArg mmu_idx);
+void handle_conditional_invalidate_end(TCGv_cap_checked_ptr checked_addr,
+                                       TCGv_i32 oi, TCGv_i32 store_happens);
+
 void handle_conditional_invalidate(TCGv_cap_checked_ptr checked_addr,
                                    MemOp memop, TCGArg mmu_idx,
                                    TCGv_i32 store_happens);

@@ -118,10 +118,11 @@
  * for the current instruction.
  * Note that this can be ignored by the output trace format.
  */
-#define qemu_log_instr_dbg_reg(env, name, value) do {                   \
-        if (qemu_log_instr_enabled(env))                                \
-            qemu_log_instr_extra(env, "    Write %s = " TARGET_FMT_lx "\n", \
-                                 name, value);                          \
+#define qemu_log_instr_dbg_reg(env, name, value)                               \
+    do {                                                                       \
+        if (qemu_log_instr_enabled(env))                                       \
+            qemu_log_instr_extra(env, "    Write %s = " TARGET_FMT_lx "\n",    \
+                                 name, (target_ulong)(value));                 \
     } while (0)
 
 /*
@@ -314,7 +315,8 @@ void qemu_log_instr_evt(CPUArchState *env, uint16_t fn, target_ulong arg0,
  * Log extra information as a string. Some logging formats may
  * ignore this.
  */
-void qemu_log_instr_extra(CPUArchState *env, const char *msg, ...);
+void qemu_log_instr_extra(CPUArchState *env, const char *msg, ...)
+    G_GNUC_PRINTF(2, 3);
 
 #else /* ! CONFIG_TCG_LOG_INSTR */
 #define	qemu_log_instr_enabled(cpu) false
