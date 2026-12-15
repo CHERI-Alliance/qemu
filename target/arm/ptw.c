@@ -1513,7 +1513,12 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
          */
         if (param.hd
             && extract64(descriptor, 51, 1)  /* DBM */
+#if defined(TARGET_CHERI)
+            && ((access_type == MMU_DATA_STORE) ||
+                (access_type == MMU_DATA_CAP_STORE))) {
+#else
             && access_type == MMU_DATA_STORE) {
+#endif
             if (regime_is_stage2(mmu_idx)) {
                 new_descriptor |= 1ull << 7;    /* set S2AP[1] */
             } else {
@@ -1576,10 +1581,10 @@ static bool get_phys_addr_lpae(CPUARMState *env, S1Translate *ptw,
     int sc = extract32(hwu, 1, 1);
 
     /*
-     * Cap stores can fault here as only tagged stores specify
-     * MMU_DATA_CAP_STORE.  QEMU lacks FEAT_HAFDBS support, so we trap on based
-     * on SC alone.  Morello hardware interprets CDBM -- extract32(hwu, 0, 1) --
-     * and a set CDBM will cause it to set SC via CAS in the PTW on cap store.
+     * Only tagged cap stores can fault here as only tagged stores specify
+     * MMU_DATA_CAP_STORE (untagged ones are MMU_DATA_STORE). Untagged stores
+     * pass an SC==0 page.
+     * QEMU lacks CDBM support, so the walk for CDBM never sets SC.
      */
     if (!sc) {
         result->f.prot |= PAGE_SC_TRAP;
